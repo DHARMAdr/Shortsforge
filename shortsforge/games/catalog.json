@@ -1,0 +1,436 @@
+{
+ "_note": "Every game the app knows. Add a game: add an entry here and a games/<id>.json profile (copy generic.json). 'method' feed = reads the kill feed; 'action' = sound + movement + screen events. 'verified' false = starting values, not yet tuned on real footage.",
+ "games": [
+  {
+   "id": "valorant",
+   "name": "Valorant",
+   "aliases": [
+    "valorant",
+    "valo"
+   ],
+   "genre": "tactical shooter",
+   "method": "feed",
+   "verified": true,
+   "tags": [
+    "#valorant",
+    "#valorantclips",
+    "#valorantmoments",
+    "#gaming",
+    "#fps"
+   ],
+   "neutral": [
+    "Moment",
+    "Highlight",
+    "Play",
+    "Clip"
+   ],
+   "characters_file": "valorant_agents.json"
+  },
+  {
+   "id": "pubg",
+   "name": "PUBG / BGMI",
+   "aliases": [
+    "pubg",
+    "bgmi",
+    "pubg mobile",
+    "battlegrounds",
+    "pubg battlegrounds",
+    "chicken dinner",
+    "erangel",
+    "miramar"
+   ],
+   "genre": "battle royale",
+   "method": "action",
+   "verified": false,
+   "tags": [
+    "#pubg",
+    "#pubgclips",
+    "#bgmi",
+    "#battleroyale",
+    "#gaming"
+   ],
+   "neutral": [
+    "Firefight",
+    "Clutch",
+    "Squad wipe",
+    "Chicken dinner push",
+    "Close fight"
+   ]
+  },
+  {
+   "id": "gta5",
+   "name": "GTA V / GTA Online",
+   "aliases": [
+    "gta",
+    "gta v",
+    "gta 5",
+    "gta5",
+    "gta online",
+    "gta rp",
+    "grand theft auto",
+    "grand theft auto v"
+   ],
+   "genre": "open world",
+   "method": "action",
+   "verified": false,
+   "tags": [
+    "#gta5",
+    "#gtav",
+    "#gtaonline",
+    "#gta",
+    "#gaming"
+   ],
+   "neutral": [
+    "Chaos",
+    "Chase",
+    "Wipeout",
+    "Mayhem",
+    "Crash"
+   ],
+   "characters": {
+    "Michael": [
+     "michael",
+     "mike",
+     "de santa"
+    ],
+    "Franklin": [
+     "franklin",
+     "frank"
+    ],
+    "Trevor": [
+     "trevor",
+     "philips"
+    ],
+    "Lamar": [
+     "lamar"
+    ],
+    "Lester": [
+     "lester"
+    ]
+   }
+  },
+  {
+   "id": "xmen",
+   "name": "X-Men / Marvel Rivals",
+   "aliases": [
+    "x-men",
+    "xmen",
+    "x men",
+    "marvel rivals",
+    "rivals",
+    "x-men legends",
+    "x-men 97",
+    "mutant",
+    "mutants"
+   ],
+   "genre": "hero shooter",
+   "method": "action",
+   "verified": false,
+   "tags": [
+    "#xmen",
+    "#marvelrivals",
+    "#marvel",
+    "#mutants",
+    "#gaming"
+   ],
+   "neutral": [
+    "Team fight",
+    "Ultimate",
+    "Mutant power",
+    "Combo",
+    "Wipe"
+   ],
+   "characters": {
+    "Wolverine": [
+     "wolverine",
+     "logan"
+    ],
+    "Cyclops": [
+     "cyclops",
+     "scott summers"
+    ],
+    "Storm": [
+     "storm",
+     "ororo"
+    ],
+    "Jean Grey": [
+     "jean grey",
+     "jean",
+     "phoenix"
+    ],
+    "Rogue": [
+     "rogue"
+    ],
+    "Gambit": [
+     "gambit"
+    ],
+    "Beast": [
+     "beast",
+     "hank mccoy"
+    ],
+    "Nightcrawler": [
+     "nightcrawler",
+     "kurt"
+    ],
+    "Colossus": [
+     "colossus"
+    ],
+    "Professor X": [
+     "professor x",
+     "charles xavier",
+     "xavier"
+    ],
+    "Magneto": [
+     "magneto",
+     "erik"
+    ],
+    "Mystique": [
+     "mystique"
+    ],
+    "Psylocke": [
+     "psylocke"
+    ],
+    "Emma Frost": [
+     "emma frost",
+     "white queen"
+    ],
+    "Jubilee": [
+     "jubilee"
+    ],
+    "Iceman": [
+     "iceman",
+     "bobby drake"
+    ],
+    "Angel": [
+     "angel",
+     "archangel"
+    ],
+    "Havok": [
+     "havok"
+    ],
+    "Sabretooth": [
+     "sabretooth",
+     "sabertooth"
+    ],
+    "Juggernaut": [
+     "juggernaut"
+    ],
+    "Bishop": [
+     "bishop"
+    ],
+    "Cable": [
+     "cable"
+    ],
+    "Sentinel": [
+     "sentinel",
+     "sentinels"
+    ]
+   }
+  },
+  {
+   "id": "fortnite",
+   "name": "Fortnite",
+   "aliases": [
+    "fortnite",
+    "fnbr",
+    "victory royale"
+   ],
+   "genre": "battle royale",
+   "method": "action",
+   "verified": false,
+   "tags": [
+    "#fortnite",
+    "#fortniteclips",
+    "#victoryroyale",
+    "#battleroyale",
+    "#gaming"
+   ],
+   "neutral": [
+    "Box fight",
+    "Build fight",
+    "Clutch",
+    "Victory push"
+   ]
+  },
+  {
+   "id": "apex",
+   "name": "Apex Legends",
+   "aliases": [
+    "apex",
+    "apex legends",
+    "apex legend"
+   ],
+   "genre": "battle royale",
+   "method": "action",
+   "verified": false,
+   "tags": [
+    "#apexlegends",
+    "#apex",
+    "#apexclips",
+    "#battleroyale",
+    "#gaming"
+   ],
+   "neutral": [
+    "Squad wipe",
+    "Clutch",
+    "Movement",
+    "Third party"
+   ]
+  },
+  {
+   "id": "cs2",
+   "name": "Counter-Strike 2",
+   "aliases": [
+    "cs2",
+    "csgo",
+    "cs go",
+    "counter strike",
+    "counter-strike",
+    "counter-strike 2"
+   ],
+   "genre": "tactical shooter",
+   "method": "action",
+   "verified": false,
+   "tags": [
+    "#cs2",
+    "#counterstrike",
+    "#cs2clips",
+    "#csgo",
+    "#gaming"
+   ],
+   "neutral": [
+    "Clutch",
+    "Ace",
+    "Flick",
+    "Retake"
+   ]
+  },
+  {
+   "id": "warzone",
+   "name": "Call of Duty / Warzone",
+   "aliases": [
+    "warzone",
+    "cod",
+    "call of duty",
+    "cod mobile",
+    "modern warfare",
+    "black ops",
+    "mw3",
+    "mw2"
+   ],
+   "genre": "shooter",
+   "method": "action",
+   "verified": false,
+   "tags": [
+    "#warzone",
+    "#callofduty",
+    "#cod",
+    "#codclips",
+    "#gaming"
+   ],
+   "neutral": [
+    "Gunfight",
+    "Clutch",
+    "Squad wipe",
+    "Snipe"
+   ]
+  },
+  {
+   "id": "freefire",
+   "name": "Free Fire",
+   "aliases": [
+    "free fire",
+    "freefire",
+    "garena free fire",
+    "ff max"
+   ],
+   "genre": "battle royale",
+   "method": "action",
+   "verified": false,
+   "tags": [
+    "#freefire",
+    "#freefireclips",
+    "#garena",
+    "#battleroyale",
+    "#gaming"
+   ],
+   "neutral": [
+    "Headshot",
+    "Clutch",
+    "Squad wipe",
+    "Rush"
+   ]
+  },
+  {
+   "id": "overwatch2",
+   "name": "Overwatch 2",
+   "aliases": [
+    "overwatch",
+    "overwatch 2",
+    "ow2"
+   ],
+   "genre": "hero shooter",
+   "method": "action",
+   "verified": false,
+   "tags": [
+    "#overwatch2",
+    "#overwatch",
+    "#ow2",
+    "#overwatchclips",
+    "#gaming"
+   ],
+   "neutral": [
+    "Team fight",
+    "Ultimate",
+    "Play of the game",
+    "Flick"
+   ]
+  },
+  {
+   "id": "minecraft",
+   "name": "Minecraft",
+   "aliases": [
+    "minecraft",
+    "mc"
+   ],
+   "genre": "sandbox",
+   "method": "action",
+   "verified": false,
+   "tags": [
+    "#minecraft",
+    "#minecraftclips",
+    "#minecraftmemes",
+    "#gaming",
+    "#mc"
+   ],
+   "neutral": [
+    "Moment",
+    "Fail",
+    "Clutch",
+    "Build",
+    "Escape"
+   ]
+  },
+  {
+   "id": "generic",
+   "name": "Any other game",
+   "aliases": [],
+   "genre": "any",
+   "method": "action",
+   "verified": false,
+   "tags": [
+    "#gaming",
+    "#gameplay",
+    "#clips",
+    "#gamer",
+    "#highlights"
+   ],
+   "neutral": [
+    "Moment",
+    "Highlight",
+    "Play",
+    "Clip"
+   ]
+  }
+ ]
+}

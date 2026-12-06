@@ -1,0 +1,76 @@
+{
+ "game": "xmen",
+ "roi": [
+  0.6,
+  0.03,
+  1.0,
+  0.45
+ ],
+ "scan_fps": 8,
+ "scan_width": 400,
+ "scan_height": 320,
+ "row_height_ref": 40,
+ "style": "outline",
+ "highlight": {
+  "hue_ranges": [
+   [
+    35,
+    72
+   ]
+  ],
+  "min_saturation": 0.25,
+  "min_value": 0.45
+ },
+ "bar_colour": {
+  "hue_ranges": [
+   [
+    140,
+    190
+   ]
+  ],
+  "min_saturation": 0.35,
+  "min_value": 0.35
+ },
+ "min_start_fill": 0.03,
+ "min_row_fill": 0.25,
+ "right_edge_frac": 0.12,
+ "right_edge_fill": 0.4,
+ "min_band_fraction": 0.5,
+ "max_band_rows": 5,
+ "max_rows": 8,
+ "smooth_window": 3,
+ "chain_gap": 8.0,
+ "pre_roll": 4.0,
+ "post_roll": 3.0,
+ "min_clip_seconds": 8.0,
+ "max_clip_seconds": 58.0,
+ "base_score": {
+  "1": 30,
+  "2": 55,
+  "3": 72,
+  "4": 88,
+  "5": 100
+ },
+ "speed_bonus_max": 10,
+ "energy_bonus_max": 10,
+ "layout": "center",
+ "facecam": null,
+ "popup": {
+  "seconds": 1.4,
+  "y": 780
+ },
+ "_note": "Starting values for X-Men / Marvel Rivals. method 'action' finds moments from sound, movement and (where it applies) screen events, because no kill-feed rule is tuned for this game yet. Teach the app your name in the Teach tab for exact kills. Not yet tuned on real footage.",
+ "method": "action",
+ "verified": false,
+ "action": {
+  "window": 18,
+  "label": "TEAM FIGHT",
+  "need_shots": false,
+  "weights": {
+   "shots": 0.25,
+   "loud": 0.3,
+   "motion": 0.3,
+   "feed": 0.15
+  }
+ }
+}
