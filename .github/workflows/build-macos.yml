@@ -1,0 +1,84 @@
+# build-macos.yml - GitHub builds the Mac app (ShortsForge.app) for you, free, in the cloud.
+#
+# WHY: a Mac app must be built on a Mac. GitHub lends one (Apple-chip, "macos-14").
+# HOW: GitHub -> your repo -> "Actions" -> "Build Mac app" -> "Run workflow". After ~25 minutes
+#      download the artifact "ShortsForge-Mac" (a zip with ShortsForge.app). Pushing a tag like v0.21.0
+#      also puts the zip on the "Releases" page.
+# HONEST LIMIT: the author could not run a Mac here. If a step fails, the log shows which one; the
+#      Windows build is the one that has been run many times.
+# IMPROVE: sign + notarize with an Apple Developer ID; build for Intel Macs too.
+
+name: Build Mac app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: macos-14
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install ffmpeg (to bundle) and the tool that copies its libraries
+        run: brew install ffmpeg dylibbundler
+
+      - name: Install packages
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-app.txt -r requirements-build.txt
+
+      - name: Download the speech model, copy ffmpeg, fetch the AI engine
+        run: python packaging/fetch_assets.py --model small
+
+      - name: Run the tests (reported, but does not stop the build)
+        continue-on-error: true
+        env:
+          SHORTSFORGE_SAVE_DIR: ${{ runner.temp }}/sf_save
+        run: python -m unittest discover tests
+
+      - name: Make the app icon
+        run: |
+          mkdir icon.iconset
+          for s in 16 32 64 128 256 512; do sips -z $s $s packaging/icon.png --out icon.iconset/icon_${s}x${s}.png; done
+          iconutil -c icns icon.iconset -o packaging/icon.icns
+
+      - name: Pack the app
+        run: pyinstaller packaging/ShortsForge.mac.spec --noconfirm --distpath dist --workpath build_pyi
+
+      - name: Add ffmpeg, the model and the AI engine inside the app
+        run: |
+          MAC=dist/ShortsForge.app/Contents/MacOS
+          cp -R packaging/assets/bin $MAC/bin
+          [ -d packaging/assets/llama ] && cp -R packaging/assets/llama $MAC/llama || echo "no AI engine bundled"
+          [ -d packaging/assets/models ] && cp -R packaging/assets/models $MAC/models || true
+          # a simple "ad-hoc" signature, so Apple-chip Macs accept to start it (not a developer ID)
+          codesign --force --deep --sign - dist/ShortsForge.app
+
+      - name: Self-test the packed app (the result is printed; a failure is shown as a warning)
+        continue-on-error: true
+        run: |
+          dist/ShortsForge.app/Contents/MacOS/ShortsForge --selftest || echo "::warning::Mac self-test reported a problem"
+          cat "$HOME/Documents/ShortsForge/selftest.txt"
+
+      - name: Zip the app
+        run: ditto -c -k --sequesterRsrc --keepParent dist/ShortsForge.app ShortsForge-Mac.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ShortsForge-Mac
+          path: ShortsForge-Mac.zip
+          compression-level: 0
+
+      - name: Publish on the Releases page (only when you push a version tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ShortsForge-Mac.zip

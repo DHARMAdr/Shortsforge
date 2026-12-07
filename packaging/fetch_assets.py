@@ -27,8 +27,12 @@ HOW TO IMPROVE:
 
 import argparse
 import hashlib
+import json
+import os
+import platform
 import shutil
 import sys
+import tarfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -40,8 +44,34 @@ FFMPEG_URL = ("https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/"
               "ffmpeg-n8.1-latest-win64-gpl-8.1.zip")
 
 
+def get_ffmpeg_mac() -> None:
+    """Mac: copy ffmpeg + ffprobe (from Homebrew) AND the libraries they need into assets/bin.
+
+    WHY: Homebrew's ffmpeg points at libraries in /opt/homebrew, which a user's Mac does not have.
+    `dylibbundler` copies those libraries next to the program and fixes the links.
+    The workflow installs both with `brew install ffmpeg dylibbundler` first.
+    """
+    import subprocess
+    bin_dir = ASSETS / "bin"
+    if (bin_dir / "ffmpeg").exists() and (bin_dir / "ffprobe").exists():
+        print("ffmpeg already present, skipping.")
+        return
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    for tool in ("ffmpeg", "ffprobe"):
+        found = shutil.which(tool)
+        if not found:
+            raise SystemExit(f"{tool} not found. Run: brew install ffmpeg dylibbundler")
+        shutil.copy2(found, bin_dir / tool)
+        os.chmod(bin_dir / tool, 0o755)
+        subprocess.run(["dylibbundler", "-od", "-b", "-x", str(bin_dir / tool), "-d", str(bin_dir / "libs"),
+                        "-p", "@executable_path/libs/"], check=True)
+    print("ffmpeg ready:", sorted(p.name for p in bin_dir.iterdir()))
+
+
 def get_ffmpeg(local_zip=None) -> None:
-    """Put ffmpeg.exe and ffprobe.exe into assets/bin."""
+    """Put ffmpeg.exe and ffprobe.exe into assets/bin (on a Mac: see get_ffmpeg_mac)."""
+    if sys.platform == "darwin":
+        return get_ffmpeg_mac()
     bin_dir = ASSETS / "bin"
     if (bin_dir / "ffmpeg.exe").exists() and (bin_dir / "ffprobe.exe").exists():
         print("ffmpeg already present, skipping.")
@@ -68,8 +98,59 @@ LLAMA_URL = ("https://github.com/ggml-org/llama.cpp/releases/download/"
 LLAMA_SHA256 = "cca8bf28bf4193d0b7d674e8498bec8c8b82fb8fbd09a97759b79f542d984906"
 
 
+def get_engine_mac() -> None:
+    """Mac: download the llama.cpp macOS build (found through the release's file list) into assets/llama.
+
+    The exact file name differs between releases (.zip or .tar.gz), so we ask GitHub for the list and
+    pick the "macos-arm64" / "macos-x64" one. If anything fails the build CONTINUES without the AI
+    engine (the app still works; the Forge assistant then uses its built-in rules). No checksum here:
+    HOW TO IMPROVE: pin the file name and its sha256 once you have seen it in a real build log.
+    """
+    target = ASSETS / "llama"
+    if (target / "llama-server").exists():
+        print("AI engine already present, skipping.")
+        return
+    arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+    try:
+        api = f"https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/{LLAMA_TAG}"
+        request = urllib.request.Request(api, headers={"Accept": "application/vnd.github+json"})
+        assets = json.loads(urllib.request.urlopen(request, timeout=60).read())["assets"]
+        wanted = [a for a in assets if f"bin-macos-{arch}" in a["name"] and not a["name"].endswith(".sha256")
+                  and "kleidiai" not in a["name"]]
+        if not wanted:
+            raise RuntimeError(f"no macos-{arch} file in release {LLAMA_TAG}")
+        asset = wanted[0]
+        archive = ASSETS / asset["name"]
+        print("Downloading AI engine", asset["name"])
+        urllib.request.urlretrieve(asset["browser_download_url"], archive)
+        target.mkdir(parents=True, exist_ok=True)
+        if archive.name.endswith(".zip"):
+            with zipfile.ZipFile(archive) as bundle:
+                bundle.extractall(ASSETS / "_llama_tmp")
+        else:
+            with tarfile.open(archive) as bundle:
+                bundle.extractall(ASSETS / "_llama_tmp")
+        for item in (ASSETS / "_llama_tmp").rglob("*"):         # keep the server and its libraries
+            if item.is_file() and (item.name == "llama-server" or item.suffix in (".dylib", ".metallib")
+                                   or item.name.upper().startswith("LICENSE")):
+                shutil.copy2(item, target / item.name)
+        shutil.rmtree(ASSETS / "_llama_tmp", ignore_errors=True)
+        archive.unlink(missing_ok=True)
+        if (target / "llama-server").exists():
+            os.chmod(target / "llama-server", 0o755)
+        else:
+            raise RuntimeError("llama-server not found inside the download")
+        print("AI engine ready:", len(list(target.iterdir())), "files")
+    except Exception as error:                                   # the AI engine is optional
+        shutil.rmtree(target, ignore_errors=True)
+        shutil.rmtree(ASSETS / "_llama_tmp", ignore_errors=True)
+        print(f"[warning] AI engine not bundled on this Mac build: {error}")
+
+
 def get_engine() -> None:
-    """Put llama-server.exe and its .dll files into assets/llama."""
+    """Put llama-server.exe and its .dll files into assets/llama (on a Mac: see get_engine_mac)."""
+    if sys.platform == "darwin":
+        return get_engine_mac()
     target = ASSETS / "llama"
     if (target / "llama-server.exe").exists():
         print("AI engine already present, skipping.")

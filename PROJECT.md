@@ -4,7 +4,7 @@
 > To continue later, give this file and the repo https://github.com/DHARMAdr/Shortsforge to Claude (see Part 7).
 > (The same files also live in https://github.com/DHARMAdr/Video-Ai, the earlier repo. Shortsforge is the copy that has v0.19 and later.)
 
-Current version: **0.20.0** (many games: GTA, PUBG, X-Men and more; phone-installable page) | Last updated: **2026-12-07**
+Current version: **0.21.0** (Windows + Mac apps, phone page, many games, multi-track editor) | Last updated: **2026-12-08**
 
 **Contents:** 1 Overview - 2 Project plan - 3 User guide - 4 How it is built - 5 Test status - 6 History - 7 Resume prompt
 
@@ -1060,6 +1060,14 @@ becomes one clip (the WASTED clip's 14 s lead-up covers it).
 - Tests: `tests/test_v019_tracks.py` (+1 in `test_assistant.py`); browser mocks mock18/19/20 and chat1 (kept outside the repo).
 - **Honest limits**: the main row (V1) can be locked and muted but not hidden; texts are always drawn above pictures (a text track's layer does nothing); overlays play at normal speed (a sped-up piece dropped on a track loses its speed); "clarity" shows only in the export, not in the live preview; the share link to the ChatGPT chat could not be read (only the page title came back), so the design follows the written description and the CapCut screenshots. Windows window, microphone and the portable run are untested by me. Kill detection, `pipeline.py` and the game files were not touched.
 
+
+**v0.21.0 (2026-12-08, real apps for Windows, Mac and phone)** - the repo now builds installable apps, not just files.
+- **Windows**: unchanged recipe (`packaging/ShortsForge.spec`, `.github/workflows/build-windows.yml`, installer `packaging/installer.iss`). Run "Build Windows app" on the Actions tab (or push a `v*` tag) -> `ShortsForge-Setup.exe` / `ShortsForge-Windows.zip`.
+- **Mac (new)**: `packaging/ShortsForge.mac.spec` (PyInstaller BUNDLE -> `ShortsForge.app`), `.github/workflows/build-macos.yml` (macos-14, Apple chip), macOS paths in `packaging/fetch_assets.py` (`get_ffmpeg_mac`: brew ffmpeg + dylibbundler; `get_engine_mac`: llama.cpp macOS build found through the release list, optional), and `paths.setup_environment` adds Homebrew folders to PATH on a Mac (at the end, so the bundled ffmpeg wins). The app is ad-hoc signed, not Apple-notarized: first open = right-click -> Open (or `xattr -cr ShortsForge.app`).
+- **Phone**: the installable page (PWA) from v0.19 is the phone app. It is a remote for the PC/Mac app over the same Wi-Fi (Settings -> Phone access -> QR code -> "Add to Home screen"). A native Android/iOS app is NOT built; the video work needs the computer.
+- **Valorant algorithm doc**: `docs/VALORANT-KILL-ALGORITHM.md` explains every step of the kill finder. Core files (`killfeed.py`, `namefeed.py`, `picture.py`, `calibrate.py`, `games/valorant.json`) are byte-identical to Video-Ai v0.18.1; `highlights.py` differs only in `hashtags_for` (per-game tags).
+- Tests: `tests/test_v021_packaging.py` (6). Packaged-app mock (Linux frozen build): Valorant 3-kill + single kill, GTA WASTED + CHAOS, PUBG auto-detect, manifest, game menu: 15/15; Valorant output identical to v0.18.1 on the same video; Playwright iPhone + desktop page: 15/15.
+- **Honest limits**: the Windows build of this version, the Mac build, a real phone, the real window/installer, and real GTA/PUBG/X-Men footage were NOT tested by me (no GitHub token in my session to run/watch the workflows). Mac workflow is written from docs: if it fails, the run log names the step. The phone link changes at every app start (new token) - scan the QR again.
 
 *(Add a new line here every time something changes.)*
 

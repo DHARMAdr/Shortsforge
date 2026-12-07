@@ -53,6 +53,14 @@ def setup_environment() -> None:
         if bin_dir.is_dir():
             os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
 
+    # Mac: an app opened by double-click does NOT get the Terminal's PATH, so a Homebrew ffmpeg
+    # would be invisible. Add Homebrew's usual folders at the END (the bundled copy still wins).
+    # HOW TO IMPROVE: also look for MacPorts (/opt/local/bin).
+    if sys.platform == "darwin":
+        for extra in ("/opt/homebrew/bin", "/usr/local/bin"):
+            if os.path.isdir(extra) and extra not in os.environ.get("PATH", "").split(os.pathsep):
+                os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + extra
+
     if os.name == "nt":
         import subprocess
         original = subprocess.Popen.__init__
