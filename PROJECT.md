@@ -4,7 +4,7 @@
 > To continue later, give this file and the repo https://github.com/DHARMAdr/Shortsforge to Claude (see Part 7).
 > (The same files also live in https://github.com/DHARMAdr/Video-Ai, the earlier repo. Shortsforge is the copy that has v0.19 and later.)
 
-Current version: **0.19.0** (many games: GTA, PUBG, X-Men and more; phone-installable page) | Last updated: **2026-12-06**
+Current version: **0.20.0** (many games: GTA, PUBG, X-Men and more; phone-installable page) | Last updated: **2026-12-07**
 
 **Contents:** 1 Overview - 2 Project plan - 3 User guide - 4 How it is built - 5 Test status - 6 History - 7 Resume prompt
 
@@ -1046,6 +1046,20 @@ Real-ESRGAN, approved plugins, web how-to research stay pending.
 `desktop.py` (self-test), README.md. Bugs found while testing: the red word of the WASTED screen was too big in my first test
 picture (it looked like a screen flash); two clips that overlap are never both kept, so a chase right before a WASTED screen
 becomes one clip (the WASTED clip's 14 s lead-up covers it).
+
+**v0.18.1 (2026-12-05)** - drag a piece onto another timeline row (Ctrl/Cmd = copy); red wavy spelling underlines while typing (right-click still offers fixes); NovaCut-style menu bar; inspector grouped into collapsible sections; fix: moving the only piece to another timeline no longer errors.
+
+**v0.20.0 (2026-12-07, editor merge)** (the video editor's own v0.19.0) - the "multi-track" note. What changed and where:
+- **Many tracks in ONE timeline** (not a second timeline). `line.tracks` = rows top to bottom `{id, name, locked, hidden, muted, volume, layer}`; `main` is V1 (the joined pieces). Overlays, texts and sounds carry `track`. Any row can hold any mix. Rows: add (Video / Sound / Text, new row goes above the chosen one), rename (double click), lock, hide, mute, volume, move up/down, draw on top / underneath (`layer`, separate from the row order), delete (undo brings it back). New files: `shortsforge/tracks.py` (what hidden / muted / volume / layer mean when exporting; `editor.clean` calls `tracks.apply` first). Window code: `ensureTracks`, `laneItems`, `headHtml`, `trackMenu`, `newTrack` in `editor.js`.
+- **Drag a clip to another row** with a dashed drop box and a highlighted row; a main piece dropped on another row becomes a clip there (a silent copy, V1 stays whole; Shift = take it out of V1) and is sized to cover the picture. **Extract range** (button, Alt+E, Edit menu) does the same for the I/O range or the selected piece. Alt+Up / Alt+Down moves the selected clip one row.
+- **Per-clip look**: overlays now have brightness, contrast, colour and clarity (preview: CSS filter; export: `editor_layers.look_chain`, which keeps see-through pixels); main pieces got clarity (`unsharp`).
+- **Frame by frame** mode (button, Alt+F): step buttons (hold to scrub), `,` `.` keys, mouse wheel on the picture, frame counter, split / mark in / mark out buttons.
+- **Player like YouTube / VLC**: click = play / pause, double click = full screen; after a click the picture has the keyboard: Left/Right 5 s (Shift 1 s, Alt 10 s, Ctrl 1 min), Up/Down volume, Space/K, F, M, `[` `]` speed.
+- **Chat unified**: the saved chat on the server is the only truth. Every screen re-syncs (`syncChat`) when opened, on focus and every 4 s; a failed AI turn is now saved too (`server.py`), so the editor bar and the Ask Forge tab always show the same conversation.
+- **Look**: Settings -> Look -> Icon size (Small is the new default, like CapCut); toolbars shrink and wrap by themselves when a panel is narrow (container queries); the timeline is resizable from its bottom corner.
+- Tests: `tests/test_v019_tracks.py` (+1 in `test_assistant.py`); browser mocks mock18/19/20 and chat1 (kept outside the repo).
+- **Honest limits**: the main row (V1) can be locked and muted but not hidden; texts are always drawn above pictures (a text track's layer does nothing); overlays play at normal speed (a sped-up piece dropped on a track loses its speed); "clarity" shows only in the export, not in the live preview; the share link to the ChatGPT chat could not be read (only the page title came back), so the design follows the written description and the CapCut screenshots. Windows window, microphone and the portable run are untested by me. Kill detection, `pipeline.py` and the game files were not touched.
+
 
 *(Add a new line here every time something changes.)*
 
