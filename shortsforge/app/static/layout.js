@@ -37,7 +37,7 @@
   if (!view || !emain || !left || !side || !wrap) return;            // an older page: do nothing
 
   const KEY = 'sf.layout';
-  const MIN_TOP = 190, PREFER_TOP = 300, MIN_TL = 90, MIN_SIDE = 220, SIDE_FRACTION = 0.25, TOP_FRACTION = 0.5, KEY_STEP = 16;
+  const MIN_TOP = 190, PREFER_TOP = 270, MIN_TL = 90, MIN_SIDE = 220, SIDE_FRACTION = 0.25, TOP_FRACTION = 0.5, KEY_STEP = 16;
   const wide = () => matchMedia('(min-width: 861px)').matches;       // phones keep the stacked page
 
   let saved = {};
@@ -104,7 +104,7 @@
     const maxTl = Math.max(MIN_TL, free - MIN_TOP);
     let tl;
     if (tlManual !== null) tl = tlManual;
-    else tl = Math.min(Math.max(need, free * 0.35), free * 0.45);   // 35-45% of the room; the preview keeps the rest (a few tracks need little, many tracks scroll)
+    else tl = Math.min(Math.max(need, free * 0.35), free * 0.45, Math.max(MIN_TL, free - PREFER_TOP));   // v0.28: never squeeze the preview below PREFER_TOP just for tracks   // 35-45% of the room; the preview keeps the rest (a few tracks need little, many tracks scroll)
     //   // default: balanced; grows to show tracks while the preview keeps a usable size
     tl = Math.min(maxTl, Math.max(MIN_TL, tl));
     const top = Math.max(MIN_TOP, free - tl);
@@ -181,4 +181,26 @@
   addEventListener('resize', later);
   window.SF = window.SF || {}; window.SF.layoutFit = fit;
   later();
+
+  // ---- v0.28: the Library can be folded away so short windows keep a bigger preview ----------------------------
+  // WHY: on a 768px-high window the Library strip took about 100px that the preview needed.
+  // HOW: a small chevron button at the end of the tab row hides / shows the thumbnails; the choice is saved (sf.libfold).
+  //      With no saved choice it starts folded on windows shorter than 820px. Clicking any tab opens it again.
+  // HOW TO IMPROVE: fold it automatically while the pointer is over the timeline.
+  (function libFold() {
+    const lib = document.getElementById('eLib'), tabs = lib && lib.querySelector('.libtabs');
+    if (!tabs || tabs.querySelector('.libfold')) return;
+    let stored = null; try { stored = JSON.parse(localStorage.getItem('sf.libfold')); } catch (e) { /* storage blocked: fine */ }
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'quiet libfold'; b.style.marginLeft = 'auto';
+    const apply = (fold, save) => {
+      lib.classList.toggle('folded', fold); b.setAttribute('aria-expanded', String(!fold));
+      b.textContent = fold ? '\u25BE Library' : '\u25B4 Hide'; b.title = fold ? 'Show the Library' : 'Hide the Library (more room for the preview)';
+      if (save) { try { localStorage.setItem('sf.libfold', JSON.stringify(fold)); } catch (e) { /* ignore */ } }
+      if (window.SF && SF.layoutFit) SF.layoutFit();
+    };
+    b.addEventListener('click', () => apply(!lib.classList.contains('folded'), true));
+    tabs.addEventListener('click', e => { if (e.target.closest('[data-lib]') && lib.classList.contains('folded')) apply(false, true); });
+    tabs.append(b);
+    apply(stored === null ? innerHeight < 820 : !!stored, false);
+  })();
 })();

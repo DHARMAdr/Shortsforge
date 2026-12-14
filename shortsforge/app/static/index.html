@@ -1038,6 +1038,10 @@
     #view-editor .etools input[type="range"] { width: 90px; }
     #view-editor .etools .hint { font-size: 12px; }
     #view-editor .elib { padding: 4px 8px; }
+    /* v0.28: the transport row (play, seek, time, go-to, speed, volume, fullscreen) stays on ONE line so the preview keeps its height */
+    #view-editor #eJump { width: 84px; min-width: 0; } #view-editor #eSpeed { width: 64px; min-width: 0; } #view-editor #eSeek { min-width: 80px; }
+    #eLib.folded .libwrap { display: none; }
+    #eLib .libfold { font-size: 12px; min-height: 26px; padding: 0 8px; white-space: nowrap; flex: 0 0 auto; }
     #view-editor .seqrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     #view-editor .seqrow > .seqbar { flex: 1 1 auto; }
     #view-editor .seqrow > #eTlBar .hint { display: none; }

@@ -4,7 +4,7 @@
 > To continue later, give this file and the repo https://github.com/DHARMAdr/Shortsforge to Claude (see Part 7).
 > (The same files also live in https://github.com/DHARMAdr/Video-Ai, the earlier repo. Shortsforge is the copy that has v0.19 and later.)
 
-Current version: **0.27.0** (editor layout on top of v0.26, preview of transitions/pixelate/mirror, optional GPU export, effects catalogue, mock site) | Last updated: **2026-12-14**
+Current version: **0.28.0** (effect strength, true cross-fade and real sharpen/glow/colour-shift previews, folding Library, one-row transport; on top of v0.27 layout) | Last updated: **2026-12-14**
 
 **Contents:** 1 Overview - 2 Project plan - 3 User guide - 4 How it is built - 5 Test status - 6 History - 7 Resume prompt
 
@@ -1128,6 +1128,14 @@ becomes one clip (the WASTED clip's 14 s lead-up covers it).
   - **Own files read by the picture AI**: `packs.analyse_items` asks the LOCAL picture AI (`assistant.looker`: built-in or a local Ollama only, nothing is sent over the internet) for a name and Library tab for each picture / gif / video frame (first 12 items). No picture AI = rule-based sorting as before; a failing AI never blocks the upload. Tests: `PictureAiPackTests`.
   - **Windows checks in the build**: `packaging/test_window.py` opens a real Windows window (tkinter) and drives the SAME `winmodes` code (big/normal, title bar on/off, minimise); a "Signing dry run" step signs a COPY of the exe with a throw-away certificate. Both are information-only (`continue-on-error`) and show up in the build log. They prove the commands work on Windows; real signing still needs your certificate (`packaging/SIGNING.md`).
   - **Still for a human**: a lawyer should read the legal pages before you sell anything; the real signing certificate.
+
+**v0.28.0 (2026-12-14, the "not done" list)**
+- EFFECT STRENGTH: every piece and every Library effect clip has `amount` (0.25-2, default 1 = the old look exactly). Inspector: "Effect strength" (piece) and "Strength" (Library clip). Used by `editor.py` in both export paths (zoom, shake, glitch, vhs, vignette, blur, sharpen, flash (clips), pixelate, film grain, edge glow, pulse). Test: `tests/test_v028_effect_amount.py` renders every effect at 0.25 and 2.0 with real ffmpeg.
+- PREVIEW (`editor.js`): `effectLook(name, t, dur, amount, clip)` now uses the same numbers as the export; real SVG filters for sharpen, edge glow and the red/blue shift of glitch/vhs (`svgFx`); film grain is a changing noise picture; pixelate uses the export's block count. TRUE CROSS-FADE: a second silent player `#eVideo2` shows the old piece under the new one during a transition (`crossfadeUnder`).
+- LAYOUT: the transport row stays on one line; Library can be folded (button at the end of the tab row, saved as `sf.libfold`, starts folded under 820px window height); the timeline never takes the preview below 270px when it can avoid it (preview doubled on a 768px window).
+- Export speed re-measured (2-core sandbox, serial): single 20.0 s, 3 pieces + effects 42.4 s, multi-track 22.7 s. The old v0.18.1 numbers were 21.4 / 48.4 / 26.3 s: no slowdown in the code.
+- Mock site: downloads use the `downloads` capability when published, normal link when opened as a file.
+- Still planned: noise in the glitch/vhs preview, old-piece effects in the cross-fade, strength over time, effects on images/audio. Not tested: a real GPU, Windows/Mac installers, your own media.
 
 **v0.27.0 (2026-12-14, editor layout pass on top of v0.26 + preview + optional GPU)** - nothing removed.
 (v0.22-v0.26 were made by other sessions; see `git log`. This entry covers only v0.27.)

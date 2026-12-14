@@ -16,7 +16,7 @@
   const SF = window.SF, $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)], esc = SF.esc;
   const video = $('#eVideo'), layers = $('#eLayers'), tracks = $('#eTracks'), scroller = $('#eScroll');
   const EMPTY = () => ({ aspect: '9:16', fit: 'crop', resolution: 1080, fps: 30, transition: { type: 'none', seconds: 0.5 }, segments: [], outputs: [], overlays: [], texts: [], audio: [], tracks: [], music: null, range: null });
-  const SEG = { speed: 1, volume: 1, filter: 'none', effect: 'none', brightness: 0, contrast: 1, saturation: 1, clarity: 0, zoom: 1, pan_x: 0, pan_y: 0, rotate: 0, mirror: false, reverse: false, fade_in: 0, fade_out: 0, freeze: 0, disabled: false, keyframes: [], curve: '', bg: '', mask: null };
+  const SEG = { speed: 1, volume: 1, filter: 'none', effect: 'none', amount: 1, brightness: 0, contrast: 1, saturation: 1, clarity: 0, zoom: 1, pan_x: 0, pan_y: 0, rotate: 0, mirror: false, reverse: false, fade_in: 0, fade_out: 0, freeze: 0, disabled: false, keyframes: [], curve: '', bg: '', mask: null };
   const CSS = { 'black and white': 'grayscale(1)', warm: 'sepia(.25) saturate(1.2)', cool: 'hue-rotate(10deg) saturate(.95)', vivid: 'saturate(1.55) contrast(1.1)',
     cinematic: 'contrast(1.12) saturate(.92)', vintage: 'sepia(.45) contrast(.95)', faded: 'contrast(.85) saturate(.75) brightness(1.06)', sepia: 'sepia(1)', negative: 'invert(1)' };
   const BLEND_CSS = { screen: 'screen', add: 'plus-lighter', lighten: 'lighten', difference: 'difference', multiply: 'multiply', darken: 'darken', overlay: 'overlay', 'soft light': 'soft-light' };
@@ -156,26 +156,58 @@
   // WHY: the export uses ffmpeg; the preview cannot run ffmpeg every frame, so each effect has a cheap stand-in.
   // HOW: effectLook(name, seconds into the piece) gives a CSS filter plus a small move/zoom/turn for that moment.
   // HOW TO IMPROVE: draw glitch / pixelate on a canvas for a closer match.
-  function effectLook(name, t) {
-    const o = { filter: '', zoom: 1, rotate: 0, dx: 0, dy: 0 };
+  // v0.28: what an effect does to the picture in the preview.
+  // WHY: the numbers now follow the export filters in editor.py (same sizes, same timing) and one "amount" (strength, 1 = normal).
+  // HOW: t = seconds since the piece / effect clip started, dur = its length, a = strength, clip = true for a Library effect clip
+  //      (the export treats flash a little differently for clips). Real picture filters (sharpen, glow, colour shift) are SVG
+  //      filters in the page (see svgFx); everything else is plain CSS.
+  // HOW TO IMPROVE: add noise to glitch/vhs and make the shake follow the exact export expression with WebGL.
+  function effectLook(name, t, dur, a, clip) {
+    a = a > 0 ? a : 1;
+    const o = { filter: '', zoom: 1, rotate: 0, dx: 0, dy: 0 }, W = video.clientWidth || 280, H = video.clientHeight || 500, k = W / 1080;
     switch (name) {
-      case 'blur': o.filter = 'blur(4px)'; break;
-      case 'sharpen': o.filter = 'contrast(1.25) saturate(1.1)'; break;
-      case 'shake': o.dx = Math.sin(t * 47) * 5; o.dy = Math.cos(t * 53) * 5; o.zoom = 1.04; break;
-      case 'zoom in': o.zoom = 1 + Math.min(0.25, t * 0.05); break;
-      case 'zoom out': o.zoom = 1.25 - Math.min(0.25, t * 0.05); break;
-      case 'zoom punch': o.zoom = 1 + 0.12 * Math.max(0, 1 - (t % 1) * 4); break;
-      case 'pulse': o.zoom = 1 + 0.05 * Math.sin(t * 8); break;
-      case 'spin in': o.rotate = Math.max(0, 1 - t * 2) * 90; o.zoom = Math.min(1, 0.4 + t * 1.2); break;
-      case 'glitch': if (Math.sin(t * 31) > 0.5) { o.filter = 'hue-rotate(90deg) saturate(2.5) contrast(1.2)'; o.dx = Math.sin(t * 90) * 14; o.dy = Math.cos(t * 70) * 4; } break;
-      case 'vhs': o.filter = 'saturate(1.4) contrast(1.1) blur(0.6px)'; o.dx = Math.sin(t * 20) * 1.5; break;
-      case 'flash': o.filter = `brightness(${1 + 0.8 * Math.max(0, 1 - (t % 2) * 3)})`; break;
-      case 'pixelate': o.filter = 'contrast(1.2) saturate(1.2)'; break;
-      case 'edge glow': o.filter = 'contrast(1.3) brightness(1.1) drop-shadow(0 0 6px #fff)'; break;
-      case 'mirror split': o.zoom = 1.0; break;
+      case 'blur': o.filter = `blur(${Math.max(0.4, 10 * a * k).toFixed(2)}px)`; break;
+      case 'sharpen': o.filter = svgFx.sharpen(1.2 * a); break;
+      case 'shake': o.zoom = 1 + 0.08 * a; o.dx = Math.sin(t * 47) * 0.02 * a * W; o.dy = Math.cos(t * 39) * 0.012 * a * H; break;
+      case 'zoom in': o.zoom = 1 + 0.25 * a * Math.min(1, t / Math.max(dur || 4, 0.1)); break;
+      case 'zoom out': o.zoom = 1 + 0.25 * a * (1 - Math.min(1, t / Math.max(dur || 4, 0.1))); break;
+      case 'zoom punch': o.zoom = 1 + 0.22 * a * Math.max(0, 1 - t / 0.45); break;
+      case 'pulse': o.zoom = 1 + 0.03 * a + 0.03 * a * Math.sin(t * 8); break;
+      case 'spin in': o.rotate = 360 * Math.max(0, 1 - t / 0.5); break;
+      case 'glitch': o.filter = svgFx.rgb(14 * a * k); break;
+      case 'vhs': o.filter = svgFx.rgb(5 * a * k) + ' saturate(1.2) contrast(0.95)'; break;
+      case 'flash': o.filter = clip ? `brightness(${1 + Math.min(1, 0.8 * a) * 2 * Math.max(0, 1 - t * 3)})` : `brightness(${1 + 3 * Math.max(0, 1 - t / 0.35)})`; break;
+      case 'edge glow': o.filter = svgFx.glow(3 * a * k); break;
     }
     return o;
   }
+  // The SVG filters used by the effects above. One hidden <svg> is added to the page; the numbers inside are updated per frame.
+  const svgFx = (() => {
+    const NS = 'http://www.w3.org/2000/svg'; let ready = false, last = {};
+    const q = id => document.getElementById(id);
+    function build() {
+      if (ready) return; ready = true;
+      const d = document.createElement('div'); d.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden'; d.setAttribute('aria-hidden', 'true');
+      d.innerHTML = `<svg xmlns="${NS}" width="0" height="0"><defs>
+        <filter id="sfSharpen" color-interpolation-filters="sRGB"><feConvolveMatrix id="sfSharpenK" order="3" kernelMatrix="0 0 0 0 1 0 0 0 0" preserveAlpha="true"/></filter>
+        <filter id="sfRgb" color-interpolation-filters="sRGB" x="-5%" y="-5%" width="110%" height="110%">
+          <feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="r"/><feOffset in="r" id="sfRgbR" dx="0" result="r2"/>
+          <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="g"/>
+          <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="b"/><feOffset in="b" id="sfRgbB" dx="0" result="b2"/>
+          <feBlend in="r2" in2="g" mode="screen" result="rg"/><feBlend in="rg" in2="b2" mode="screen"/></filter>
+        <filter id="sfGlow" color-interpolation-filters="sRGB"><feColorMatrix in="SourceGraphic" type="saturate" values="0" result="gray"/>
+          <feConvolveMatrix in="gray" order="3" kernelMatrix="-1 -1 -1 -1 8 -1 -1 -1 -1" preserveAlpha="true" result="edge"/>
+          <feGaussianBlur in="edge" id="sfGlowB" stdDeviation="1" result="soft"/><feBlend in="SourceGraphic" in2="soft" mode="screen"/></filter>
+      </defs></svg>`;
+      document.body.append(d);
+    }
+    const set = (id, attr, v) => { const e = q(id), key = id + attr; if (e && last[key] !== v) { last[key] = v; e.setAttribute(attr, v); } };
+    return {
+      sharpen(amount) { build(); const m = amount * 0.5; set('sfSharpenK', 'kernelMatrix', `0 ${-m} 0 ${-m} ${1 + 4 * m} ${-m} 0 ${-m} 0`); return 'url(#sfSharpen)'; },
+      rgb(px) { build(); set('sfRgbR', 'dx', String(px.toFixed(2))); set('sfRgbB', 'dx', String((-px).toFixed(2))); return 'url(#sfRgb)'; },
+      glow(sd) { build(); set('sfGlowB', 'stdDeviation', String(Math.max(0.4, sd).toFixed(2))); return 'url(#sfGlow)'; },
+    };
+  })();
   // ---- v0.27: preview of the transition between two main pieces --------------------------------
   // WHY: the export joins pieces with ffmpeg "xfade". The preview has ONE video element, so it cannot show both
   //      pieces at once; instead the NEW piece is revealed in the same style during the overlap (p goes 0 -> 1).
@@ -198,6 +230,29 @@
     }
     return r;
   }
+  // ---- v0.28: a true cross-fade. A second, silent video (#eVideo2) plays the OLD piece under the new one during the overlap.
+  // WHY: the export blends both pieces (xfade), so the preview must show both pieces at the same time.
+  // HOW: crossfadeUnder(prev) puts the old piece on #eVideo2 at the right moment; hideUnder() switches it off.
+  // HOW TO IMPROVE: copy the zoom / keyframes / effects of the old piece too (only its filter and zoom are copied now).
+  const video2 = (() => {
+    const v = document.createElement('video'); v.id = 'eVideo2'; v.muted = true; v.playsInline = true; v.preload = 'auto';
+    v.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;display:none;z-index:1;background:#000';
+    video.style.position = 'relative'; video.style.zIndex = '2'; video.parentNode.insertBefore(v, video); return v;
+  })();
+  function hideUnder() { if (video2.style.display !== 'none') { video2.style.display = 'none'; video2.pause(); } }
+  function crossfadeUnder(prev, p, type) {
+    const ps = prev.s, intoP = Math.min(prev.len, Math.max(0, now - prev.at)), rate = ps.curve ? (ps.end - ps.start) / prev.len : ps.speed;
+    const want = ps.freeze ? ps.start : ps.reverse ? ps.end - intoP * rate : ps.start + intoP * rate;
+    if (video2.dataset.path !== ps.source) { video2.dataset.path = ps.source; video2.src = fileUrl(ps.source); video2.addEventListener('loadedmetadata', () => { video2.currentTime = want; }, { once: true }); }
+    else if (!playing || ps.freeze || ps.reverse || Math.abs(video2.currentTime - want) > 0.3) video2.currentTime = want;
+    video2.playbackRate = Math.min(16, Math.max(0.1, rate * speed));
+    video2.style.display = ''; video2.style.objectFit = line.fit === 'crop' ? 'cover' : 'contain';
+    const dip = type === 'fadeblack' || type === 'fadewhite';             // dip: the old piece goes dark first, then the new one comes up
+    const white = type === 'fadewhite', q = Math.max(0, Math.min(1, dip ? 1 - p * 2 : 1));
+    video2.style.filter = `${CSS[ps.filter] || ''} brightness(${(1 + ps.brightness) * (white ? 1 + 3 * (1 - q) : q)}) contrast(${ps.contrast}) saturate(${ps.saturation})`;
+    video2.style.transform = `scale(${(ps.mirror ? -1 : 1) * (ps.zoom || 1)}, ${ps.zoom || 1}) rotate(${ps.rotate || 0}deg)`;
+    if (playing && !ps.freeze && !ps.reverse) video2.play().catch(() => {}); else video2.pause();
+  }
   let transFx = { opacity: '' };            // remembered so drawLayers() does not wipe the opacity
   // ---- v0.27: pixelate and mirror split are drawn on a small canvas over the video ----------------
   // WHY: CSS filters cannot make big square pixels or mirror half the picture. A canvas can copy the video frame.
@@ -205,7 +260,9 @@
   //      stretched with image-rendering: pixelated; mirror split = left half flipped onto the right half).
   // HOW TO IMPROVE: use requestVideoFrameCallback and match zoom / pan keyframes exactly.
   let canvasFx = '', canvasLoop = 0;
-  function paintCanvasFx(kind) {
+  let canvasAmt = 1;
+  function paintCanvasFx(kind, amount) {
+    canvasAmt = amount > 0 ? amount : 1;
     let c = document.getElementById('eFxCanvas');
     if (!kind) { canvasFx = ''; if (c) c.style.display = 'none'; return; }
     if (!c) {
@@ -220,7 +277,8 @@
       const W = c.parentNode.clientWidth, H = c.parentNode.clientHeight, vw = video.videoWidth, vh = video.videoHeight;
       if (W && H && vw && vh && video.readyState >= 2) {
         const sc = (line.fit === 'crop' ? Math.max : Math.min)(W / vw, H / vh), dw = vw * sc, dh = vh * sc, dx = (W - dw) / 2, dy = (H - dh) / 2;
-        const cw = canvasFx === 'pixelate' ? Math.max(8, Math.round(W / 14)) : W, ch = canvasFx === 'pixelate' ? Math.max(8, Math.round(H / 14)) : H, f = cw / W;
+        const cols = Math.max(8, Math.round(90 / canvasAmt));       // the export makes about 90 blocks across at normal strength
+        const cw = canvasFx === 'pixelate' ? cols : W, ch = canvasFx === 'pixelate' ? Math.max(8, Math.round(cols * H / W)) : H, f = cw / W;
         if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
         const x = c.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, cw, ch);
         x.drawImage(video, dx * f, dy * f, dw * f, dh * f);
@@ -230,12 +288,17 @@
     });
   }
   // A soft dark rim (vignette), film grain or scan lines over the preview. One reusable element.
-  function paintVignette(kind) {
+  function paintVignette(kind, t, a) {
     let v = document.getElementById('eFxOver');
     if (!v) { v = document.createElement('div'); v.id = 'eFxOver'; v.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:5'; layers.parentNode.insertBefore(v, layers); }
-    v.style.background = kind === 'vignette' ? 'radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.65) 100%)'
-      : kind === 'film grain' ? 'repeating-radial-gradient(circle at 17% 32%, rgba(255,255,255,.07) 0 1px, transparent 1px 3px)'
-      : kind === 'vhs' ? 'repeating-linear-gradient(0deg, rgba(0,0,0,.18) 0 1px, transparent 1px 3px)' : 'none';
+    a = a > 0 ? a : 1;
+    // film grain: a real noise picture (SVG turbulence) that jumps every frame; vhs: scan lines; vignette: dark rim (v0.28: strength changes the size)
+    const grain = "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' seed='3'/><feColorMatrix type='saturate' values='0'/></filter><rect width='160' height='160' filter='url(%23n)' opacity='.9'/></svg>\")";
+    v.style.background = kind === 'vignette' ? `radial-gradient(ellipse at center, transparent ${Math.round(72 - 22 * Math.min(a, 2))}%, rgba(0,0,0,.7) 100%)`
+      : kind === 'film grain' ? grain : kind === 'vhs' ? 'repeating-linear-gradient(0deg, rgba(0,0,0,.18) 0 1px, transparent 1px 3px)' : 'none';
+    v.style.opacity = kind === 'film grain' ? String(Math.min(0.5, 0.12 * a)) : '1';
+    v.style.mixBlendMode = kind === 'film grain' ? 'overlay' : 'normal';
+    v.style.backgroundPosition = kind === 'film grain' ? `${Math.round((t || 0) * 977) % 160}px ${Math.round((t || 0) * 613) % 160}px` : '0 0';
   }
   const activeAt = t => { const all = layout().filter(o => !o.s.disabled); return all.filter(o => t >= o.at - 0.001).pop() || all[0]; };
   // player extras: speed of the whole preview, volume / mute (applied on top of each clip's own volume)
@@ -244,7 +307,7 @@
     now = Math.max(0, Math.min(t, mainLength()));
     if (!showingResult) {
       const o = activeAt(now);
-      if (!o) { video.removeAttribute('src'); video.load(); video.dataset.path = ''; paintCanvasFx(''); video.style.clipPath = ''; transFx = { opacity: '' }; }
+      if (!o) { hideUnder(); video.removeAttribute('src'); video.load(); video.dataset.path = ''; paintCanvasFx(''); video.style.clipPath = ''; transFx = { opacity: '' }; }
       else {
         const s = o.s, into = Math.min(o.len, Math.max(0, now - o.at));
         const rate = s.curve ? (s.end - s.start) / o.len : s.speed;        // curve: average speed
@@ -254,18 +317,24 @@
           video.addEventListener('loadedmetadata', () => { video.currentTime = want; }, { once: true });
         } else if (!playing || s.freeze || s.reverse || Math.abs(video.currentTime - want) > 0.3) video.currentTime = want;
         const k = valueAt(s, into, { zoom: s.zoom, pan_x: s.pan_x, pan_y: s.pan_y });
-        const fx = effectLook(s.effect, into);                         // v0.24: every effect now shows in the preview, not only after export
+        const fx = effectLook(s.effect, into, o.len, s.amount, false);                         // v0.24: every effect now shows in the preview, not only after export
         const fp = fxPreview(now);                                     // v0.25: Library clips on their own rows
         video.style.filter = `${CSS[s.filter] || ''} brightness(${1 + s.brightness}) contrast(${s.contrast}) saturate(${s.saturation}) ${fx.filter} ${fp.filter}`;
         video.style.transform = `scale(${(s.mirror ? -1 : 1) * k.zoom * fx.zoom * fp.zoom}, ${k.zoom * fx.zoom * fp.zoom}) rotate(${s.rotate + fx.rotate + fp.rotate}deg) translate(${fx.dx + fp.dx}px, ${fx.dy + fp.dy}px)`;
-        paintVignette(s.effect === 'vignette' || s.effect === 'film grain' || s.effect === 'vhs' ? s.effect : '');
+        const ovKind = ['vignette', 'film grain', 'vhs'].includes(s.effect) ? s.effect : fp.overlay;
+        paintVignette(ovKind, now, ['vignette', 'film grain', 'vhs'].includes(s.effect) ? s.amount : fp.amount);
         // v0.27: transition between pieces (only for the 2nd, 3rd... piece, during its first `fade()` seconds)
         const useds = layout().filter(x => !x.s.disabled), idx = useds.findIndex(x => x.s === o.s), fd = fade();
-        const tp = idx > 0 && fd > 0 && now - o.at < fd ? transitionLook(line.transition.type, (now - o.at) / fd) : null;
+        const ttype = line.transition.type, tpr = (now - o.at) / (fd || 1);
+        let tp = idx > 0 && fd > 0 && now - o.at < fd ? transitionLook(ttype, tpr) : null;
+        if (tp && ttype !== 'none') {                                   // v0.28: the old piece plays underneath, so it is a real blend
+          crossfadeUnder(useds[idx - 1], tpr, ttype);
+          if (ttype === 'fadeblack' || ttype === 'fadewhite') tp = tpr < 0.5 ? { opacity: '0', filter: '', transform: '', clip: '' } : transitionLook(ttype, tpr * 2 - 1);
+        } else hideUnder();
         transFx = tp || { opacity: '' };
         if (tp) { video.style.filter += ' ' + tp.filter; video.style.transform = (tp.transform ? tp.transform + ' ' : '') + video.style.transform; }
         video.style.clipPath = tp && tp.clip ? tp.clip : '';
-        paintCanvasFx(s.effect === 'pixelate' || s.effect === 'mirror split' ? s.effect : fp.canvas);
+        paintCanvasFx(s.effect === 'pixelate' || s.effect === 'mirror split' ? s.effect : fp.canvas, s.effect === 'pixelate' || s.effect === 'mirror split' ? s.amount : fp.canvasAmount);
         video.style.objectFit = line.fit === 'crop' ? 'cover' : 'contain';
         video.style.objectPosition = `${50 + 50 * k.pan_x}% ${50 + 50 * k.pan_y}%`;
         video.playbackRate = Math.min(16, Math.max(0.1, (s.curve ? (s.end - s.start) / o.len : s.speed) * speed));
@@ -301,7 +370,7 @@
       if (now >= mainLength() - 0.05) now = 0;
       last = performance.now(); requestAnimationFrame(tick);
       if (showingResult) { video.playbackRate = speed; video.volume = vol; video.muted = muted; video.play().catch(() => {}); }
-    } else { video.pause(); media.forEach(el => el.pause && el.pause()); }
+    } else { video.pause(); video2.pause(); media.forEach(el => el.pause && el.pause()); }
     if (!showingResult) seek(now);
   }
   const STICKER = { arrow: '<path d="M5 38h53V18l37 32-37 32V62H5z"/>', circle: '<circle cx="50" cy="50" r="42" fill="none" stroke-width="9"/>', box: '<path d="M8 8h84v84H8z" fill="none" stroke-width="9"/>', star: '<path d="M50 3l12 33h36L69 57l11 36-30-21-30 21 11-36L2 36h36z"/>', cross: '<path d="M10 10l80 80M90 10L10 90" fill="none" stroke-width="10"/>' };
@@ -906,14 +975,14 @@
         line.texts.every(x => x.track !== t.id || x.fx) && rowFree(t, at, b));
       if (!row) { row = newTrack('t', 'end'); row.name = 'Effects'; }
       line.texts.push({ text: '', start: at, end: round(b), x: 0.5, y: 0.5, size: 20, color: '#ffffff', style: 'plain', anim: 'none', track: row.id,
-        fx: { label, filter: 'none', effect: 'none', transition: 'none', brightness: 0, contrast: 1, saturation: 1, ...props } });
+        fx: { label, filter: 'none', effect: 'none', transition: 'none', brightness: 0, contrast: 1, saturation: 1, amount: 1, ...props } });
       sel = { k: 't', i: line.texts.length - 1 }; extra.clear();
     });
     SF.toast(label + ' added on its own row at the red line. Drag its edges to make it longer or shorter.');
   }
   // What the active fx clips do to the preview picture right now (the CSS stand-ins of the export filters).
   function fxPreview(t) {
-    const out = { filter: '', zoom: 1, rotate: 0, dx: 0, dy: 0, canvas: '' };
+    const out = { filter: '', zoom: 1, rotate: 0, dx: 0, dy: 0, canvas: '', canvasAmount: 1, overlay: '', amount: 1 };
     line.texts.forEach(x => {
       if (!x.fx || t < x.start || t > x.end || (trkOf('t', x) || {}).hidden) return;
       const f = x.fx, into = t - x.start;
@@ -922,8 +991,9 @@
         out.filter += f.transition === 'fadewhite' ? ` brightness(${1 + 3 * a})` : ` brightness(${1 - a})`;
       }
       out.filter += ` ${CSS[f.filter] || ''} brightness(${1 + (f.brightness || 0)}) contrast(${f.contrast || 1}) saturate(${f.saturation || 1})`;
-      if (f.effect === 'pixelate' || f.effect === 'mirror split') out.canvas = f.effect;   // v0.27: drawn on the canvas
-      const e = effectLook(f.effect || 'none', into);
+      if (f.effect === 'pixelate' || f.effect === 'mirror split') { out.canvas = f.effect; out.canvasAmount = f.amount || 1; }   // v0.27: drawn on the canvas
+      if (['vignette', 'film grain', 'vhs'].includes(f.effect)) { out.overlay = f.effect; out.amount = f.amount || 1; }
+      const e = effectLook(f.effect || 'none', into, x.end - x.start, f.amount, true);
       out.filter += ' ' + e.filter; out.zoom *= e.zoom; out.rotate += e.rotate; out.dx += e.dx; out.dy += e.dy;
     });
     return out;
@@ -1278,10 +1348,11 @@
     if (k === 'v') return '<h2>Video piece</h2>' + (current().freeze ? num('freeze', 'Still for (s)', 0.2, 30, 0.5) : `<div class="grid4">${num('start', 'Start (s)', 0, 1e5, 0.1)}${num('end', 'End (s)', 0, 1e5, 0.1)}${num('speed', 'Speed', 0.25, 4, 0.25)}${num('volume', 'Volume', 0, 3, 0.1)}</div>`) +
       (current().freeze ? '' : choose2('curve', 'Curve speed (replaces Speed)', Object.keys(choices.curves), 'none')) +
       `<label class="field"><span>Ready-made look</span><select data-look><option value="">choose...</option>${Object.keys(LOOKS).map(v => `<option>${v}</option>`).join('')}</select></label>` +
-      pick('filter', 'Filter', choices.filters) + pick('effect', 'Effect', choices.effects) +
+      pick('filter', 'Filter', choices.filters) + pick('effect', 'Effect', choices.effects) + num('amount', 'Effect strength (1 = normal)', 0.25, 2, 0.05) +
       (choices.cutout && !current().freeze ? choose2('bg', 'Background behind people', choices.backgrounds, 'keep it') : '') + maskPanel(current()) +
       `<div class="grid4">${num('brightness', 'Brightness', -0.3, 0.3, 0.05)}${num('contrast', 'Contrast', 0.5, 2, 0.1)}${num('saturation', 'Colour', 0, 3, 0.1)}${num('clarity', 'Clarity', -1, 1, 0.1)}${num('zoom', 'Zoom', 1, 4, 0.1)}${num('pan_x', 'Pan across', -1, 1, 0.1)}${num('pan_y', 'Pan down', -1, 1, 0.1)}${fades}</div>` +
       pick('rotate', 'Rotate', ['0', '90', '180', '270']) + `<div class="wrap">${check('mirror', 'Mirror')}${check('reverse', 'Reverse')}<button type="button" data-do="key">Add keyframe</button><button type="button" data-do="audio">Extract / restore sound</button><button type="button" data-do="match">Match cut with next</button>${current().compound ? '<button type="button" data-do="break">Break apart</button>' : ''}<button type="button" class="quiet" data-do="all">Use on all pieces</button></div>`;
+    if (k === 't' && current().fx) return `<h2>${esc(current().fx.label || 'Effect')} (Library clip)</h2><div class="grid4">${num('start', 'From (s)', 0, END, 0.1)}${num('end', 'To (s)', 0, END + 5, 0.1)}${num('fx.amount', 'Strength (1 = normal)', 0.25, 2, 0.05)}</div>`;
     if (k === 't') return '<h2>Text</h2>' + `<label class="field"><span>Ready-made style</span><select data-title><option value="">choose...</option>${Object.keys(TITLES).map(v => `<option>${v}</option>`).join('')}</select></label>` + '<label class="field"><span>Words</span><textarea data-f="text" rows="2" maxlength="200"></textarea></label>' +
       `<div class="grid4">${num('start', 'From (s)', 0, END, 0.1)}${num('end', 'To (s)', 0, END + 5, 0.1)}${place}${num('size', 'Size', 20, 300, 5)}</div>` +
       '<label class="field"><span>Colour</span><input type="color" data-f="color"></label>' + pick('style', 'Style', ['outline', 'box', 'plain']) + pick('anim', 'Animation', choices.animations);
@@ -1881,7 +1952,7 @@
     const button = $(action === 'preview' ? '#ePreview' : '#eExport'), label = button.textContent;
     rendering[action] = true; button.textContent = 'Already rendering...'; button.setAttribute('aria-disabled', 'true');
     SF.startTask('/api/editor', { action, timeline: line, title: $('#eTitle').value }, r => {
-      showingResult = true; paintCanvasFx(''); video.style.clipPath = ''; transFx = { opacity: '' }; now = 0; video.dataset.path = ''; video.playbackRate = 1; video.volume = 1;
+      showingResult = true; hideUnder(); paintCanvasFx(''); video.style.clipPath = ''; transFx = { opacity: '' }; now = 0; video.dataset.path = ''; video.playbackRate = 1; video.volume = 1;
       video.style.cssText = '';
       video.src = '/files/' + r.file.split('/').map(encodeURIComponent).join('/') + '?t=' + encodeURIComponent(SF.token) + '&v=' + Date.now();
       drawLayers();

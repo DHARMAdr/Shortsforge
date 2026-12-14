@@ -180,7 +180,14 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
   $('fbadd').onclick=()=>{const t=$('fbt').value.trim();if(!t){toast('Write a note first');return}notes.push({text:t,at:new Date().toLocaleString()});put('mock.notes',notes);$('fbt').value='';list()};
   $('fbcopy').onclick=()=>copy(notes.length?notes[notes.length-1].text:'');$('fball').onclick=()=>copy(asMD());
   $('fbclear').onclick=()=>{notes=[];put('mock.notes',notes);list()};
-  function dl(name,text,type){try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.append(a);a.click();a.remove();toast('Download started. If nothing happens, copy the text below.')}catch(e){toast('Download blocked: copy the text below')}$('fbout').value=text}
+  // WHY: inside the published page the browser blocks plain download links, so the "downloads" capability is used when it exists;
+  //      opened as a normal file (the ZIP) the ordinary blob link works. The text box below always holds the same text.
+  let dls=null; try{ if(window.claude&&window.claude.use) window.claude.use('downloads').then(d=>{dls=d}).catch(()=>{}); }catch(e){}
+  async function dl(name,text,type){
+    $('fbout').value=text;
+    if(dls){ try{ const r=await dls.save({filename:name,data:text}); toast(r.status==='saved'?'Saved '+name:'Sent'); }catch(e){ toast(e&&e.code==='declined'?'Download cancelled':'Download blocked: copy the text below'); } return; }
+    try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.append(a);a.click();a.remove();toast('Download started. If nothing happens, copy the text below.')}catch(e){toast('Download blocked: copy the text below')}
+  }
   $('fbjson').onclick=()=>dl('feedback.json',asJSON(),'application/json');$('fbmd').onclick=()=>dl('feedback.md',asMD(),'text/markdown');
   list();draw();fit();
 })();

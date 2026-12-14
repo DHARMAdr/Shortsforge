@@ -193,7 +193,8 @@ def clean_fx(raw):
            "transition": _choice(raw.get("transition"), TRANSITIONS, "none"),
            "brightness": _num(raw.get("brightness"), 0.0, -0.3, 0.3),
            "contrast": _num(raw.get("contrast"), 1.0, 0.5, 2.0),
-           "saturation": _num(raw.get("saturation"), 1.0, 0.0, 3.0)}
+           "saturation": _num(raw.get("saturation"), 1.0, 0.0, 3.0),
+           "amount": _num(raw.get("amount"), 1.0, 0.25, 2.0)}      # v0.28: effect strength (1 = the normal look)
     return out
 
 
@@ -214,38 +215,39 @@ def fx_chain(fx: dict, start: float, end: float, width: int, height: int, uid: s
     if (fx["brightness"], fx["contrast"], fx["saturation"]) != (0.0, 1.0, 1.0):
         steps.append(f"eq=brightness={fx['brightness']:.3f}:contrast={fx['contrast']:.3f}:saturation={fx['saturation']:.3f}")
     e = fx["effect"]
-    grow = {"zoom in": f"1+0.25*min({T}/{d:.3f},1)", "zoom out": f"1.25-0.25*min({T}/{d:.3f},1)",
-            "zoom punch": f"1+0.22*max(0,1-{T}/0.45)"}.get(e)
+    a = fx.get("amount", 1.0)                                # v0.28: strength; 1.0 gives exactly the old look
+    grow = {"zoom in": f"1+{0.25 * a:.3f}*min({T}/{d:.3f},1)", "zoom out": f"{1 + 0.25 * a:.3f}-{0.25 * a:.3f}*min({T}/{d:.3f},1)",
+            "zoom punch": f"1+{0.22 * a:.3f}*max(0,1-{T}/0.45)"}.get(e)
     if grow:
         steps.append(f"scale=w='2*trunc({width}*({grow})/2)':h='2*trunc({height}*({grow})/2)':eval=frame,"
                      f"crop={width}:{height}:(iw-{width})/2:(ih-{height})/2")
     elif e == "shake":
-        steps.append(f"scale={int(width * 1.08) // 2 * 2}:{int(height * 1.08) // 2 * 2},"
-                     f"crop={width}:{height}:(iw-{width})/2+sin(t*47)*{width * 0.02:.1f}:(ih-{height})/2+cos(t*39)*{height * 0.012:.1f}")
+        steps.append(f"scale={int(width * (1 + 0.08 * a)) // 2 * 2}:{int(height * (1 + 0.08 * a)) // 2 * 2},"
+                     f"crop={width}:{height}:(iw-{width})/2+sin(t*47)*{width * 0.02 * a:.1f}:(ih-{height})/2+cos(t*39)*{height * 0.012 * a:.1f}")
     elif e == "glitch":
-        steps.append("rgbashift=rh=14:bh=-14,noise=alls=18:allf=t")
+        steps.append(f"rgbashift=rh={round(14 * a)}:bh={-round(14 * a)},noise=alls={min(100, round(18 * a))}:allf=t")
     elif e == "vhs":
-        steps.append("rgbashift=rh=5:bh=-5,noise=alls=12:allf=t+u,eq=saturation=1.2:contrast=0.95")
+        steps.append(f"rgbashift=rh={round(5 * a)}:bh={-round(5 * a)},noise=alls={min(100, round(12 * a))}:allf=t+u,eq=saturation=1.2:contrast=0.95")
     elif e == "vignette":
-        steps.append("vignette=PI/4")
+        steps.append(f"vignette={0.785398 * min(a, 2.0):.4f}")
     elif e == "blur":
-        steps.append("gblur=sigma=10")
+        steps.append(f"gblur=sigma={10 * a:.2f}")
     elif e == "sharpen":
-        steps.append("unsharp=5:5:1.2")
+        steps.append(f"unsharp=5:5:{1.2 * a:.3f}")
     elif e == "flash":
-        steps.append(f"eq=brightness='0.8*max(0,1-{T}*3)':eval=frame")
+        steps.append(f"eq=brightness='{min(1.0, 0.8 * a):.3f}*max(0,1-{T}*3)':eval=frame")
     elif e == "pixelate":
-        steps.append(f"scale={width // 24 * 2}:{height // 24 * 2}:flags=area,scale={width}:{height}:flags=neighbor")
+        steps.append(f"scale={max(2, int(width / (12 * a)) // 2 * 2)}:{max(2, int(height / (12 * a)) // 2 * 2)}:flags=area,scale={width}:{height}:flags=neighbor")
     elif e == "film grain":
-        steps.append("noise=alls=22:allf=t+u,eq=contrast=1.05:saturation=0.9")
+        steps.append(f"noise=alls={min(100, round(22 * a))}:allf=t+u,eq=contrast=1.05:saturation=0.9")
     elif e == "mirror split":
         steps.append(f"split[ml{uid}][mr{uid}];[ml{uid}]crop={width // 2}:{height}:0:0[mh{uid}];"
                      f"[mr{uid}]crop={width // 2}:{height}:0:0,hflip[mf{uid}];[mh{uid}][mf{uid}]hstack")
     elif e == "edge glow":
-        steps.append(f"split[ea{uid}][eb{uid}];[eb{uid}]edgedetect=mode=colormix:high=0.2,gblur=sigma=3[ec{uid}];"
+        steps.append(f"split[ea{uid}][eb{uid}];[eb{uid}]edgedetect=mode=colormix:high=0.2,gblur=sigma={3 * a:.2f}[ec{uid}];"
                      f"[ea{uid}][ec{uid}]blend=all_mode=screen")
     elif e == "pulse":
-        steps.append(f"scale=w='2*trunc({width}*(1.03+0.03*sin(t*8))/2)':h='2*trunc({height}*(1.03+0.03*sin(t*8))/2)':eval=frame,"
+        steps.append(f"scale=w='2*trunc({width}*({1 + 0.03 * a:.3f}+{0.03 * a:.3f}*sin(t*8))/2)':h='2*trunc({height}*({1 + 0.03 * a:.3f}+{0.03 * a:.3f}*sin(t*8))/2)':eval=frame,"
                      f"crop={width}:{height}:(iw-{width})/2:(ih-{height})/2")
     elif e == "spin in":
         steps.append(f"rotate='6.2832*max(0,1-{T}/0.5)':c=black")
@@ -294,6 +296,7 @@ def clean(timeline: dict) -> dict:
             "volume": _num(raw.get("volume"), 1.0, 0.0, 3.0),
             "filter": _choice(raw.get("filter"), FILTERS, "none"),
             "effect": _choice(raw.get("effect"), EFFECTS, "none"),
+            "amount": _num(raw.get("amount"), 1.0, 0.25, 2.0),         # v0.28: effect strength (1 = the normal look)
             "brightness": _num(raw.get("brightness"), 0.0, -0.3, 0.3),
             "contrast": _num(raw.get("contrast"), 1.0, 0.5, 2.0),
             "saturation": _num(raw.get("saturation"), 1.0, 0.0, 3.0),
@@ -407,8 +410,9 @@ def segment_filter(seg: dict, width: int, height: int, fit: str, bar: str = "000
     if abs(seg.get("clarity", 0.0)) > 0.01:                  # clarity: sharpen or soften
         after.append(f"unsharp=5:5:{seg['clarity'] * 1.5:.3f}:5:5:0")
     effect, d = seg["effect"], max(length, 0.1)
-    grow = {"zoom in": f"1+0.25*min(t/{d:.3f},1)", "zoom out": f"1.25-0.25*min(t/{d:.3f},1)",
-            "zoom punch": "1+0.22*max(0,1-t/0.45)"}.get(effect)
+    a = seg.get("amount", 1.0)                               # v0.28: strength; 1.0 gives exactly the old look
+    grow = {"zoom in": f"1+{0.25 * a:.3f}*min(t/{d:.3f},1)", "zoom out": f"{1 + 0.25 * a:.3f}-{0.25 * a:.3f}*min(t/{d:.3f},1)",
+            "zoom punch": f"1+{0.22 * a:.3f}*max(0,1-t/0.45)"}.get(effect)
     keys = seg.get("keyframes") or []
     if keys:
         zoom = layers.expression(keys, "zoom")
@@ -419,35 +423,35 @@ def segment_filter(seg: dict, width: int, height: int, fit: str, bar: str = "000
         after.append(f"scale=w='2*trunc({width}*({grow})/2)':h='2*trunc({height}*({grow})/2)'"
                      f":eval=frame,crop={width}:{height}:(iw-{width})/2:(ih-{height})/2")
     elif effect == "shake":
-        after.append(f"scale={int(width * 1.08) // 2 * 2}:{int(height * 1.08) // 2 * 2},"
-                     f"crop={width}:{height}:(iw-{width})/2+sin(t*47)*{width * 0.02:.1f}"
-                     f":(ih-{height})/2+cos(t*39)*{height * 0.012:.1f}")
+        after.append(f"scale={int(width * (1 + 0.08 * a)) // 2 * 2}:{int(height * (1 + 0.08 * a)) // 2 * 2},"
+                     f"crop={width}:{height}:(iw-{width})/2+sin(t*47)*{width * 0.02 * a:.1f}"
+                     f":(ih-{height})/2+cos(t*39)*{height * 0.012 * a:.1f}")
     elif effect == "glitch":
-        after.append("rgbashift=rh=14:bh=-14,noise=alls=18:allf=t")
+        after.append(f"rgbashift=rh={round(14 * a)}:bh={-round(14 * a)},noise=alls={min(100, round(18 * a))}:allf=t")
     elif effect == "vhs":
-        after.append("rgbashift=rh=5:bh=-5,noise=alls=12:allf=t+u,eq=saturation=1.2:contrast=0.95")
+        after.append(f"rgbashift=rh={round(5 * a)}:bh={-round(5 * a)},noise=alls={min(100, round(12 * a))}:allf=t+u,eq=saturation=1.2:contrast=0.95")
     elif effect == "vignette":
-        after.append("vignette=PI/4")
+        after.append(f"vignette={0.785398 * min(a, 2.0):.4f}")
     elif effect == "blur":
-        after.append("gblur=sigma=10")
+        after.append(f"gblur=sigma={10 * a:.2f}")
     elif effect == "sharpen":
-        after.append("unsharp=5:5:1.2")
+        after.append(f"unsharp=5:5:{1.2 * a:.3f}")
     elif effect == "flash":
         after.append("fade=t=in:st=0:d=0.35:color=white")
     elif effect == "pixelate":
-        after.append(f"scale={width // 24 * 2}:{height // 24 * 2}:flags=area,"
+        after.append(f"scale={max(2, int(width / (12 * a)) // 2 * 2)}:{max(2, int(height / (12 * a)) // 2 * 2)}:flags=area,"
                      f"scale={width}:{height}:flags=neighbor")
     elif effect == "film grain":
-        after.append("noise=alls=22:allf=t+u,eq=contrast=1.05:saturation=0.9")
+        after.append(f"noise=alls={min(100, round(22 * a))}:allf=t+u,eq=contrast=1.05:saturation=0.9")
     elif effect == "mirror split":                  # left half repeated as a reflection
         after.append(f"split[ml][mr];[ml]crop={width // 2}:{height}:0:0[mh];"
                      f"[mr]crop={width // 2}:{height}:0:0,hflip[mf];[mh][mf]hstack")
     elif effect == "edge glow":
-        after.append("split[ea][eb];[eb]edgedetect=mode=colormix:high=0.2,gblur=sigma=3[ec];"
+        after.append(f"split[ea][eb];[eb]edgedetect=mode=colormix:high=0.2,gblur=sigma={3 * a:.2f}[ec];"
                      "[ea][ec]blend=all_mode=screen")
     elif effect == "pulse":
-        after.append(f"scale=w='2*trunc({width}*(1.03+0.03*sin(t*8))/2)':"
-                     f"h='2*trunc({height}*(1.03+0.03*sin(t*8))/2)':eval=frame,"
+        after.append(f"scale=w='2*trunc({width}*({1 + 0.03 * a:.3f}+{0.03 * a:.3f}*sin(t*8))/2)':"
+                     f"h='2*trunc({height}*({1 + 0.03 * a:.3f}+{0.03 * a:.3f}*sin(t*8))/2)':eval=frame,"
                      f"crop={width}:{height}:(iw-{width})/2:(ih-{height})/2")
     elif effect == "spin in":
         after.append("rotate='6.2832*max(0,1-t/0.5)':c=black")
