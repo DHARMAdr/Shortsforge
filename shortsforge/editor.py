@@ -24,7 +24,7 @@ HONEST LIMITS:
 
 HOW TO IMPROVE:
     - Draw your own speed curve.
-    - Use the graphics card (h264_nvenc) to export faster.
+    - Use the graphics card (h264_nvenc): DONE in v0.27 as an opt-in (SHORTSFORGE_GPU=1), still untested on a real GPU.
     - Put each effect in a small plug-in file so new ones are easy to add.
 """
 
@@ -479,6 +479,40 @@ def audio_filter(seg: dict) -> str:
     return ",".join(chain)
 
 
+_GPU_OK = None   # remembered answer of the graphics-card test (None = not tested yet)
+
+
+def gpu_available() -> bool:
+    """True only when the user switched it on (SHORTSFORGE_GPU=1) AND a tiny test encode with h264_nvenc works.
+
+    WHY: NVIDIA's encoder can export much faster, but it needs a supported card and driver. Anything else must
+         fall back to the normal CPU encoder (libx264), so a missing GPU can never break an export.
+    HOW: one 0.1 second test encode, remembered for the rest of the run.
+    HOW TO IMPROVE: add a Settings switch; also try AMD (h264_amf) and Apple (h264_videotoolbox).
+    HONEST LIMIT: written and unit-tested with a fake ffmpeg only; it was NOT run on a real GPU.
+    """
+    global _GPU_OK
+    import os
+    if os.environ.get("SHORTSFORGE_GPU", "").lower() not in ("1", "on", "true", "auto"):
+        return False
+    if _GPU_OK is None:
+        try:
+            done = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=s=256x256:d=0.1",
+                                   "-c:v", "h264_nvenc", "-f", "null", "-"], capture_output=True, timeout=20)
+            _GPU_OK = done.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            _GPU_OK = False
+    return _GPU_OK
+
+
+def _vcodec(crf: int, preset: str) -> list:
+    """The video-encoder arguments: the graphics card when it works, otherwise libx264 exactly as before."""
+    if gpu_available():
+        # constant-quality mode of NVENC; "-cq" plays the role of "-crf", p5 = a good quality/speed balance
+        return ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", str(crf), "-b:v", "0"]
+    return ["-c:v", "libx264", "-preset", preset, "-crf", str(crf)]
+
+
 def _ffmpeg(args: list, cwd=None, duration=None) -> None:
     """Run one ffmpeg step. duration (seconds of output) turns on the real progress bar; Cancel and Pause work."""
     try:
@@ -506,7 +540,7 @@ def _prepare(seg: dict, info: dict, out: Path, fps: int, log) -> tuple:
         _ffmpeg(["-ss", f"{seg['start']:.3f}", "-t", f"{length:.3f}", "-i", seg["source"],
                  "-filter_complex", graph, "-map", "[v]",
                  *(["-map", "[a]", "-c:a", "pcm_s16le"] if info["has_audio"] else []),
-                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", str(timed)])
+                 *_vcodec(14, "veryfast"), str(timed)])
         info = ingest.probe(timed)
         seg = {**seg, "source": str(timed), "start": 0.0, "end": info["duration"], "speed": 1.0}
     return seg, info
@@ -546,7 +580,7 @@ def render_segment(seg: dict, out: Path, width: int, height: int, fit: str,
         graph += (f";[{number}:v]format=gbrp[mk];[vm][mk]blend=all_mode=multiply:shortest=1,"
                   f"format=yuv420p[v]")
     _ffmpeg(args + ["-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-t", f"{length:.3f}",
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
+                    *_vcodec(16, "veryfast"),
                     "-c:a", "aac", "-b:a", "192k", str(out)], duration=length)
     return ingest.probe(out)["duration"]
 
@@ -743,10 +777,10 @@ def render(timeline: dict, out_file, log=print, preview: bool = False, output=No
             a, b = plan["range"][0], min(plan["range"][1], total)
             if b - a >= 0.2:
                 cut, total = ["-ss", f"{a:.3f}"], b - a
-        quality = ["-preset", "ultrafast", "-crf", "26"] if preview else ["-preset", "medium", "-crf", "20"]
+        quality = _vcodec(26, "ultrafast") if preview else _vcodec(20, "medium")
         with progress.span(0.6, 1.0, "Joining, adding text and music"):
           _ffmpeg(args + ["-filter_complex", ";".join(graph), "-map", "[vt]", "-map", "[at]",
-                        *cut, "-t", f"{total:.3f}", "-c:v", "libx264", *quality, "-pix_fmt", "yuv420p",
+                        *cut, "-t", f"{total:.3f}", *quality, "-pix_fmt", "yuv420p",
                         "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out_file)],
                 cwd=work, duration=total)
         return ingest.probe(out_file)["duration"]

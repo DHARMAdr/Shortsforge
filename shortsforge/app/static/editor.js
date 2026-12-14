@@ -167,7 +167,7 @@
       case 'zoom punch': o.zoom = 1 + 0.12 * Math.max(0, 1 - (t % 1) * 4); break;
       case 'pulse': o.zoom = 1 + 0.05 * Math.sin(t * 8); break;
       case 'spin in': o.rotate = Math.max(0, 1 - t * 2) * 90; o.zoom = Math.min(1, 0.4 + t * 1.2); break;
-      case 'glitch': if (Math.sin(t * 31) > 0.7) { o.filter = 'hue-rotate(90deg) saturate(2)'; o.dx = Math.sin(t * 90) * 10; } break;
+      case 'glitch': if (Math.sin(t * 31) > 0.5) { o.filter = 'hue-rotate(90deg) saturate(2.5) contrast(1.2)'; o.dx = Math.sin(t * 90) * 14; o.dy = Math.cos(t * 70) * 4; } break;
       case 'vhs': o.filter = 'saturate(1.4) contrast(1.1) blur(0.6px)'; o.dx = Math.sin(t * 20) * 1.5; break;
       case 'flash': o.filter = `brightness(${1 + 0.8 * Math.max(0, 1 - (t % 2) * 3)})`; break;
       case 'pixelate': o.filter = 'contrast(1.2) saturate(1.2)'; break;
@@ -175,6 +175,59 @@
       case 'mirror split': o.zoom = 1.0; break;
     }
     return o;
+  }
+  // ---- v0.27: preview of the transition between two main pieces --------------------------------
+  // WHY: the export joins pieces with ffmpeg "xfade". The preview has ONE video element, so it cannot show both
+  //      pieces at once; instead the NEW piece is revealed in the same style during the overlap (p goes 0 -> 1).
+  //      It is a stand-in (close, not frame-exact). Never claim it is the real blend: docs/EFFECTS-CATALOGUE.md says so.
+  // HOW: transitionLook(type, p) returns the CSS bits to apply to the video; p = how far the transition has run.
+  // HOW TO IMPROVE: keep the last frame of the old piece on a canvas and blend it for a true cross-fade.
+  function transitionLook(type, p) {
+    const q = Math.max(0, Math.min(1, p)), r = { opacity: '', filter: '', transform: '', clip: '' };
+    switch (type) {
+      case 'fade': case 'dissolve': r.opacity = String(q); break;
+      case 'fadeblack': r.filter = `brightness(${q})`; break;
+      case 'fadewhite': r.filter = `brightness(${1 + 3 * (1 - q)})`; break;
+      case 'slideleft': r.transform = `translateX(${(1 - q) * 100}%)`; break;
+      case 'slideright': r.transform = `translateX(${-(1 - q) * 100}%)`; break;
+      case 'slideup': r.transform = `translateY(${(1 - q) * 100}%)`; break;
+      case 'wipeleft': r.clip = `inset(0 0 0 ${(1 - q) * 100}%)`; break;
+      case 'circleopen': r.clip = `circle(${q * 75}% at 50% 50%)`; break;
+      case 'zoomin': r.transform = `scale(${1 + (1 - q) * 0.6})`; r.opacity = String(q); break;
+      case 'pixelize': r.filter = `blur(${(1 - q) * 10}px) contrast(${1 + (1 - q) * 0.4})`; r.opacity = String(0.3 + 0.7 * q); break;
+    }
+    return r;
+  }
+  let transFx = { opacity: '' };            // remembered so drawLayers() does not wipe the opacity
+  // ---- v0.27: pixelate and mirror split are drawn on a small canvas over the video ----------------
+  // WHY: CSS filters cannot make big square pixels or mirror half the picture. A canvas can copy the video frame.
+  // HOW: while the effect is on, a loop copies the current video frame onto the canvas (pixelate = tiny canvas
+  //      stretched with image-rendering: pixelated; mirror split = left half flipped onto the right half).
+  // HOW TO IMPROVE: use requestVideoFrameCallback and match zoom / pan keyframes exactly.
+  let canvasFx = '', canvasLoop = 0;
+  function paintCanvasFx(kind) {
+    let c = document.getElementById('eFxCanvas');
+    if (!kind) { canvasFx = ''; if (c) c.style.display = 'none'; return; }
+    if (!c) {
+      c = document.createElement('canvas'); c.id = 'eFxCanvas';
+      c.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4;image-rendering:pixelated';
+      layers.parentNode.insertBefore(c, layers);
+    }
+    c.style.display = ''; canvasFx = kind;
+    if (!canvasLoop) canvasLoop = requestAnimationFrame(function draw() {
+      canvasLoop = 0;
+      if (!canvasFx || c.style.display === 'none') return;
+      const W = c.parentNode.clientWidth, H = c.parentNode.clientHeight, vw = video.videoWidth, vh = video.videoHeight;
+      if (W && H && vw && vh && video.readyState >= 2) {
+        const sc = (line.fit === 'crop' ? Math.max : Math.min)(W / vw, H / vh), dw = vw * sc, dh = vh * sc, dx = (W - dw) / 2, dy = (H - dh) / 2;
+        const cw = canvasFx === 'pixelate' ? Math.max(8, Math.round(W / 14)) : W, ch = canvasFx === 'pixelate' ? Math.max(8, Math.round(H / 14)) : H, f = cw / W;
+        if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
+        const x = c.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, cw, ch);
+        x.drawImage(video, dx * f, dy * f, dw * f, dh * f);
+        if (canvasFx === 'mirror split') { x.save(); x.translate(cw, 0); x.scale(-1, 1); x.drawImage(c, 0, 0, cw / 2, ch, 0, 0, cw / 2, ch); x.restore(); }
+      }
+      canvasLoop = requestAnimationFrame(draw);
+    });
   }
   // A soft dark rim (vignette), film grain or scan lines over the preview. One reusable element.
   function paintVignette(kind) {
@@ -191,7 +244,7 @@
     now = Math.max(0, Math.min(t, mainLength()));
     if (!showingResult) {
       const o = activeAt(now);
-      if (!o) { video.removeAttribute('src'); video.load(); video.dataset.path = ''; }
+      if (!o) { video.removeAttribute('src'); video.load(); video.dataset.path = ''; paintCanvasFx(''); video.style.clipPath = ''; transFx = { opacity: '' }; }
       else {
         const s = o.s, into = Math.min(o.len, Math.max(0, now - o.at));
         const rate = s.curve ? (s.end - s.start) / o.len : s.speed;        // curve: average speed
@@ -206,6 +259,13 @@
         video.style.filter = `${CSS[s.filter] || ''} brightness(${1 + s.brightness}) contrast(${s.contrast}) saturate(${s.saturation}) ${fx.filter} ${fp.filter}`;
         video.style.transform = `scale(${(s.mirror ? -1 : 1) * k.zoom * fx.zoom * fp.zoom}, ${k.zoom * fx.zoom * fp.zoom}) rotate(${s.rotate + fx.rotate + fp.rotate}deg) translate(${fx.dx + fp.dx}px, ${fx.dy + fp.dy}px)`;
         paintVignette(s.effect === 'vignette' || s.effect === 'film grain' || s.effect === 'vhs' ? s.effect : '');
+        // v0.27: transition between pieces (only for the 2nd, 3rd... piece, during its first `fade()` seconds)
+        const useds = layout().filter(x => !x.s.disabled), idx = useds.findIndex(x => x.s === o.s), fd = fade();
+        const tp = idx > 0 && fd > 0 && now - o.at < fd ? transitionLook(line.transition.type, (now - o.at) / fd) : null;
+        transFx = tp || { opacity: '' };
+        if (tp) { video.style.filter += ' ' + tp.filter; video.style.transform = (tp.transform ? tp.transform + ' ' : '') + video.style.transform; }
+        video.style.clipPath = tp && tp.clip ? tp.clip : '';
+        paintCanvasFx(s.effect === 'pixelate' || s.effect === 'mirror split' ? s.effect : fp.canvas);
         video.style.objectFit = line.fit === 'crop' ? 'cover' : 'contain';
         video.style.objectPosition = `${50 + 50 * k.pan_x}% ${50 + 50 * k.pan_y}%`;
         video.playbackRate = Math.min(16, Math.max(0.1, (s.curve ? (s.end - s.start) / o.len : s.speed) * speed));
@@ -249,7 +309,7 @@
   function drawLayers() {
     const shown = [];
     const mainHidden = !!(trk('main') || {}).hidden && !showingResult;          // a hidden main row: its picture and sound are not shown
-    video.style.opacity = mainHidden ? '0' : '';
+    video.style.opacity = mainHidden ? '0' : (transFx.opacity || '');
     if (mainHidden) video.muted = true; else if (video.dataset.wasHidden) video.muted = muted;
     video.dataset.wasHidden = mainHidden ? '1' : '';
     if (!showingResult) {
@@ -853,7 +913,7 @@
   }
   // What the active fx clips do to the preview picture right now (the CSS stand-ins of the export filters).
   function fxPreview(t) {
-    const out = { filter: '', zoom: 1, rotate: 0, dx: 0, dy: 0 };
+    const out = { filter: '', zoom: 1, rotate: 0, dx: 0, dy: 0, canvas: '' };
     line.texts.forEach(x => {
       if (!x.fx || t < x.start || t > x.end || (trkOf('t', x) || {}).hidden) return;
       const f = x.fx, into = t - x.start;
@@ -862,6 +922,7 @@
         out.filter += f.transition === 'fadewhite' ? ` brightness(${1 + 3 * a})` : ` brightness(${1 - a})`;
       }
       out.filter += ` ${CSS[f.filter] || ''} brightness(${1 + (f.brightness || 0)}) contrast(${f.contrast || 1}) saturate(${f.saturation || 1})`;
+      if (f.effect === 'pixelate' || f.effect === 'mirror split') out.canvas = f.effect;   // v0.27: drawn on the canvas
       const e = effectLook(f.effect || 'none', into);
       out.filter += ' ' + e.filter; out.zoom *= e.zoom; out.rotate += e.rotate; out.dx += e.dx; out.dy += e.dy;
     });
@@ -1820,7 +1881,7 @@
     const button = $(action === 'preview' ? '#ePreview' : '#eExport'), label = button.textContent;
     rendering[action] = true; button.textContent = 'Already rendering...'; button.setAttribute('aria-disabled', 'true');
     SF.startTask('/api/editor', { action, timeline: line, title: $('#eTitle').value }, r => {
-      showingResult = true; now = 0; video.dataset.path = ''; video.playbackRate = 1; video.volume = 1;
+      showingResult = true; paintCanvasFx(''); video.style.clipPath = ''; transFx = { opacity: '' }; now = 0; video.dataset.path = ''; video.playbackRate = 1; video.volume = 1;
       video.style.cssText = '';
       video.src = '/files/' + r.file.split('/').map(encodeURIComponent).join('/') + '?t=' + encodeURIComponent(SF.token) + '&v=' + Date.now();
       drawLayers();

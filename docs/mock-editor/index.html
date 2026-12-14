@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ShortsForge layout mock</title>
+<!-- search --><meta name="claude:search" content="Interactive mock of a video editor workspace: resizable preview, inspector and timeline panels, add and remove tracks, drag clips, a settings dialog and a feedback report panel. A layout prototype that edits no real video, similar to CapCut or Premiere.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout idea: one full-height column. Top bar, then (preview | divider | inspector), divider, timeline. Dark, quiet, one violet accent. */
+:root{--bg:#f3f4f8;--panel:#fff;--panel2:#eceef4;--line:#d5d9e4;--fg:#1b1e29;--dim:#5d6478;--accent:#5b4bd6;--accentfg:#fff;--ok:#1f8a5b;--warn:#b7791f;--clip:#7e72e8;--clip2:#4f9fd1;--focus:#5b4bd6}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0d0f15;--panel:#151822;--panel2:#1c2030;--line:#2b3044;--fg:#e8eaf2;--dim:#98a0b8;--accent:#8b7cff;--accentfg:#0d0f15;--ok:#4fd1a0;--warn:#e0b050;--clip:#6a5de0;--clip2:#3f86b5;--focus:#a89cff;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0d0f15;--panel:#151822;--panel2:#1c2030;--line:#2b3044;--fg:#e8eaf2;--dim:#98a0b8;--accent:#8b7cff;--accentfg:#0d0f15;--ok:#4fd1a0;--warn:#e0b050;--clip:#6a5de0;--clip2:#3f86b5;--focus:#a89cff;color-scheme:dark}
+html,body{height:100%}
+body{background:var(--bg);color:var(--fg);font:13px/1.4 Inter,system-ui,sans-serif;padding-block:0;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));overflow:hidden}
+*{box-sizing:border-box}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer;min-height:30px}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);color:var(--accentfg);border-color:var(--accent);font-weight:600}
+button.ico{width:30px;padding:0;font-size:16px;line-height:1}
+:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.app{display:flex;flex-direction:column;height:100%;gap:6px;padding-block:8px}
+.bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.bar h1{font:600 14px/1 "Space Grotesk",Inter,sans-serif;margin:0 auto 0 0;letter-spacing:.02em}
+.bar .note{color:var(--dim);font-size:12px}
+.top{flex:0 0 var(--top-h,46%);display:grid;grid-template-columns:minmax(0,1fr) 10px var(--side-w,320px);min-height:170px;min-width:0}
+.preview{background:var(--panel);border:1px solid var(--line);border-radius:8px;display:flex;align-items:center;justify-content:center;min-width:0;min-height:0;overflow:hidden;padding:8px}
+.screen{height:100%;max-width:100%;aspect-ratio:9/16;border-radius:10px;background:linear-gradient(160deg,var(--clip),var(--clip2));display:grid;place-items:center;color:#fff;font:600 13px "Space Grotesk",Inter,sans-serif;text-align:center;padding:8px}
+.side{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow-y:auto;min-width:0;display:flex;flex-direction:column;scrollbar-gutter:stable}
+.side section{padding:10px 12px;border-bottom:1px solid var(--line);display:grid;gap:8px}
+.side h2{margin:0;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim)}
+.side label{display:grid;grid-template-columns:96px 1fr auto;gap:8px;align-items:center}
+.side label span.v{font-variant-numeric:tabular-nums;color:var(--dim);min-width:3ch;text-align:right}
+.side .pin{position:sticky;bottom:0;margin-top:auto;background:var(--panel);display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--line)}
+.split{position:relative;touch-action:none}
+.split::after{content:"";position:absolute;background:var(--line);border-radius:2px;transition:background .12s}
+.split.h{cursor:col-resize}.split.h::after{inset:6px 4px;}
+.split.v{cursor:row-resize;height:10px;flex:0 0 10px}.split.v::after{inset:4px 6px}
+.split:hover::after,.split:focus-visible::after,.split.drag::after{background:var(--accent)}
+.locked .split{cursor:default;pointer-events:none}
+.tl{flex:1 1 auto;min-height:90px;background:var(--panel);border:1px solid var(--line);border-radius:8px;display:grid;grid-template-columns:150px minmax(0,1fr);overflow:hidden}
+.heads{border-right:1px solid var(--line);overflow:hidden}
+.scroll{overflow:auto;position:relative}
+.row{height:38px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:6px;padding:0 8px;white-space:nowrap}
+.row b{font-weight:600}.row .x{margin-left:auto;width:24px;min-height:24px;padding:0}
+.lane{position:relative;height:38px;border-bottom:1px solid var(--line);min-width:900px;background:repeating-linear-gradient(90deg,transparent 0 99px,var(--line) 99px 100px)}
+.clip{position:absolute;top:5px;height:28px;border-radius:5px;background:var(--clip);color:#fff;padding:5px 8px;cursor:grab;user-select:none;overflow:hidden;white-space:nowrap;font-size:12px;touch-action:none}
+.clip.a{background:var(--clip2)}.clip:active{cursor:grabbing}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--fg);padding:0;width:min(520px,calc(100vw - 32px));max-height:min(80vh,640px);overflow:hidden}
+dialog[open]{display:flex;flex-direction:column}
+dialog::backdrop{background:rgba(0,0,0,.55)}
+.dh{display:grid;grid-template-columns:36px 1fr 36px;align-items:center;padding:8px;border-bottom:1px solid var(--line)}
+.dh h3{margin:0;text-align:center;font-size:14px}
+.db{padding:14px 16px;overflow-y:auto;display:grid;gap:12px}
+.db label{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.fb{display:grid;gap:8px}.fb textarea{width:100%;min-height:70px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px;resize:vertical}
+.fb ul{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:180px;overflow:auto}
+.fb li{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:6px 8px;display:flex;gap:8px;align-items:flex-start}
+.fb li span{flex:1;min-width:0;overflow-wrap:anywhere}.fb .tools{display:flex;gap:6px;flex-wrap:wrap}
+.toast{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:7px 12px;border-radius:8px;z-index:200;font-size:12px}
+@media(max-width:760px){.top{grid-template-columns:1fr;flex-basis:auto;overflow:auto}.split.h{display:none}.side{max-height:260px}.tl{grid-template-columns:96px 1fr}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<div class="app" id="app">
+  <div class="bar">
+    <h1>ShortsForge layout mock</h1>
+    <span class="note">Prototype: no real video is edited.</span>
+    <button id="lock" aria-pressed="false">Lock panels</button>
+    <button id="reset">Reset panels</button>
+    <button id="openFb">Feedback</button>
+    <button id="openSet" class="ico" aria-label="Settings" title="Settings">&#9881;</button>
+  </div>
+  <div class="top" id="top">
+    <div class="preview"><div class="screen" id="screen">9:16 preview<br>Seq 01 · 0:04.2</div></div>
+    <div class="split h" id="sh" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize preview and inspector"></div>
+    <aside class="side" id="side" tabindex="-1">
+      <section><h2>Clip</h2><label>Name<input id="cname" value="Intro" aria-label="Clip name"><span></span></label><label>Speed<input id="speed" type="range" min="25" max="400" value="100"><span class="v" id="speedv">1.0x</span></label></section>
+      <section><h2>Look</h2><label>Brightness<input type="range" min="-30" max="30" value="0"><span class="v">0</span></label><label>Contrast<input type="range" min="50" max="200" value="100"><span class="v">1.0</span></label><label>Saturation<input type="range" min="0" max="300" value="100"><span class="v">1.0</span></label></section>
+      <section><h2>Effect</h2><label>Effect<select><option>none</option><option>shake</option><option>glitch</option><option>pixelate</option><option>mirror split</option></select><span></span></label><label>Transition<select><option>none</option><option>fade</option><option>wipeleft</option><option>circleopen</option></select><span></span></label></section>
+      <section><h2>Audio</h2><label>Volume<input type="range" min="0" max="300" value="100"><span class="v">1.0</span></label><label>Music duck<input type="checkbox"><span></span></label></section>
+      <section><h2>Text</h2><label>Caption<input value="Your text"><span></span></label><label>Size<input type="range" min="20" max="120" value="60"><span class="v">60</span></label></section>
+      <section><h2>Export</h2><label>Size<select><option>1080 x 1920</option><option>720 x 1280</option></select><span></span></label><label>Frame rate<select><option>30</option><option>60</option></select><span></span></label></section>
+      <div class="pin"><button>Draft preview</button><button class="primary">Export</button></div>
+    </aside>
+  </div>
+  <div class="split v" id="sv" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Resize preview and timeline"></div>
+  <div class="tl" id="tl">
+    <div class="heads" id="heads"></div>
+    <div class="scroll" id="scroll"><div id="lanes"></div></div>
+  </div>
+  <div class="bar"><button id="addv">+ Video track</button><button id="adda">+ Audio track</button><span class="note" id="count"></span></div>
+</div>
+
+<dialog id="set"><div class="dh"><span></span><h3>Settings</h3><button class="ico" id="setx" aria-label="Close settings" title="Close (Esc)">&#10005;</button></div>
+<div class="db"><label>Theme<select id="theme"><option value="">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+<label>Snap clips to the grid<input type="checkbox" id="snap" checked></label><label>Show clip names<input type="checkbox" id="names" checked></label>
+<p class="note" style="margin:0;color:var(--dim)">Esc, the X button or a click outside closes this dialog. Settings are saved in this browser.</p></div></dialog>
+
+<dialog id="fb"><div class="dh"><span></span><h3>Feedback report</h3><button class="ico" id="fbx" aria-label="Close feedback" title="Close (Esc)">&#10005;</button></div>
+<div class="db fb"><textarea id="fbt" aria-label="Describe the problem or idea" placeholder="What looked wrong? e.g. The timeline hides track 5."></textarea>
+<div class="tools"><button class="primary" id="fbadd">Add note</button></div>
+<ul id="fbl"></ul>
+<div class="tools"><button id="fbcopy">Copy</button><button id="fball">Copy All</button><button id="fbclear">Clear</button><button id="fbjson">Download JSON</button><button id="fbmd">Download Markdown</button></div>
+<label style="display:grid;gap:4px">Report text (select it if copy or download is blocked)<textarea id="fbout" readonly style="min-height:90px"></textarea></label></div></dialog>
+
+<script>
+(function(){
+  // WHY: every saved value goes through these two helpers; storage can be blocked, so each call is wrapped.
+  const get=(k,d)=>{try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}};
+  const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+  const $=id=>document.getElementById(id), app=$('app');
+  const toast=m=>{const t=document.createElement('div');t.className='toast';t.textContent=m;document.body.append(t);setTimeout(()=>t.remove(),1600)};
+
+  /* ---------- tracks and clips (the data) ---------- */
+  let tracks=get('mock.tracks',null)||[{n:'V1',k:'v',c:[{t:'Intro',s:20,w:220},{t:'Main',s:260,w:340}]},{n:'V2',k:'v',c:[{t:'B-roll',s:120,w:160}]},{n:'A1',k:'a',c:[{t:'Music',s:0,w:520}]}];
+  const showNames=()=>get('mock.names',true);
+  function save(){put('mock.tracks',tracks)}
+  function draw(){
+    const H=$('heads'),L=$('lanes');H.textContent='';L.textContent='';
+    tracks.forEach((tr,i)=>{
+      const h=document.createElement('div');h.className='row';h.innerHTML='<b></b><button class="x" aria-label="Remove track">&#10005;</button>';h.firstChild.textContent=tr.n;
+      h.querySelector('button').onclick=()=>{tracks.splice(i,1);save();draw();fit()};H.append(h);
+      const l=document.createElement('div');l.className='lane';
+      tr.c.forEach(cl=>{const e=document.createElement('div');e.className='clip'+(tr.k==='a'?' a':'');e.style.left=cl.s+'px';e.style.width=cl.w+'px';e.textContent=showNames()?cl.t:'';
+        e.onpointerdown=ev=>{if(ev.button)return;e.setPointerCapture(ev.pointerId);const x0=ev.clientX,s0=cl.s;
+          e.onpointermove=m=>{let v=Math.max(0,s0+m.clientX-x0);if(get('mock.snap',true))v=Math.round(v/10)*10;cl.s=v;e.style.left=v+'px'};
+          e.onpointerup=()=>{e.onpointermove=e.onpointerup=null;save()}};
+        l.append(e)});
+      L.append(l)});
+    $('count').textContent=tracks.length+' tracks';
+    $('scroll').onscroll=()=>{H.scrollTop=$('scroll').scrollTop};
+  }
+  let nv=0;const add=k=>{const n=tracks.filter(t=>t.k===k).length+1;tracks.push({n:(k==='v'?'V':'A')+n,k,c:[{t:k==='v'?'New clip':'Audio',s:40,w:180}]});save();manual=false;draw();fit()};
+  $('addv').onclick=()=>add('v');$('adda').onclick=()=>add('a');
+
+  /* ---------- panel sizes: dividers ---------- */
+  // fit(): the timeline gets 35-45% of the free height and grows for more tracks; the preview keeps the rest.
+  const MIN_TOP=170,MIN_TL=90,MIN_SIDE=220;let saved=get('mock.layout',{}),manual=saved.tl!=null,locked=get('mock.lock',false);
+  function free(){const r=app.getBoundingClientRect(),cs=getComputedStyle(app);let used=0;[...app.children].forEach(c=>{if(c!==$('top')&&c!==$('tl'))used+=c.getBoundingClientRect().height});return r.height-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom)-used-6*(app.children.length-1)}
+  function fit(){
+    if(matchMedia('(max-width:760px)').matches){$('top').style.removeProperty('flex-basis');return}
+    const f=free(),need=tracks.length*38+4;let tl=manual?saved.tl:Math.min(Math.max(need,f*.35),f*.45);
+    if(manual&&need>tl&&saved.grow)tl=Math.max(tl,need);
+    tl=Math.max(MIN_TL,Math.min(tl,f-MIN_TOP));app.style.setProperty('--top-h',(f-tl)+'px');
+    const w=Math.max(MIN_SIDE,Math.min(saved.side||Math.max(300,$('top').clientWidth*.25),$('top').clientWidth-260));app.style.setProperty('--side-w',w+'px');
+    $('sv').setAttribute('aria-valuenow',Math.round(f-tl));$('sh').setAttribute('aria-valuenow',Math.round(w));
+  }
+  function drag(el,axis){
+    el.onpointerdown=e=>{if(locked)return;el.setPointerCapture(e.pointerId);el.classList.add('drag');const x0=e.clientX,y0=e.clientY,tl0=$('tl').getBoundingClientRect().height,w0=$('side').getBoundingClientRect().width;
+      el.onpointermove=m=>{if(axis==='v'){manual=true;saved.tl=tl0-(m.clientY-y0)}else saved.side=w0-(m.clientX-x0);fit()};
+      el.onpointerup=()=>{el.classList.remove('drag');el.onpointermove=el.onpointerup=null;put('mock.layout',saved)}};
+    el.onkeydown=e=>{if(locked)return;const k=e.key,st=16;if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'].includes(k))return;e.preventDefault();
+      if(axis==='v'){manual=true;const cur=$('tl').getBoundingClientRect().height;saved.tl=k==='ArrowUp'?cur+st:k==='ArrowDown'?cur-st:k==='Home'?9999:MIN_TL}else{const cur=$('side').getBoundingClientRect().width;saved.side=k==='ArrowLeft'?cur+st:k==='ArrowRight'?cur-st:k==='Home'?9999:MIN_SIDE}
+      fit();put('mock.layout',saved)};
+    el.ondblclick=()=>{if(axis==='v'){manual=false;delete saved.tl}else delete saved.side;put('mock.layout',saved);fit()};
+  }
+  drag($('sv'),'v');drag($('sh'),'h');
+  function setLock(v){locked=v;app.classList.toggle('locked',v);$('lock').setAttribute('aria-pressed',v);$('lock').textContent=v?'Unlock panels':'Lock panels';put('mock.lock',v)}
+  $('lock').onclick=()=>setLock(!locked);setLock(locked);
+  $('reset').onclick=()=>{saved={};manual=false;put('mock.layout',saved);fit();toast('Panels reset')};
+  addEventListener('resize',fit);new ResizeObserver(fit).observe(app);
+
+  /* ---------- inspector bits ---------- */
+  $('speed').oninput=e=>{$('speedv').textContent=(e.target.value/100).toFixed(2).replace(/0$/,'')+'x'};
+  document.querySelectorAll('.side input[type=range]').forEach(r=>{r.addEventListener('input',()=>{const v=r.parentNode.querySelector('.v');if(v&&r.id!=='speed')v.textContent=r.max>=200&&r.min!=='20'?(r.value/100).toFixed(1):r.value})});
+
+  /* ---------- dialogs: X, Esc (built in), click outside ---------- */
+  [['set','setx','openSet'],['fb','fbx','openFb']].forEach(([d,x,o])=>{const dl=$(d);$(o).onclick=()=>dl.showModal();$(x).onclick=()=>dl.close();dl.addEventListener('click',e=>{if(e.target===dl)dl.close()})});
+  const th=get('mock.theme','');const applyTheme=v=>{if(v)document.documentElement.dataset.theme=v;else delete document.documentElement.dataset.theme};
+  $('theme').value=th;applyTheme(th);$('theme').onchange=e=>{applyTheme(e.target.value);put('mock.theme',e.target.value)};
+  $('snap').checked=get('mock.snap',true);$('snap').onchange=e=>put('mock.snap',e.target.checked);
+  $('names').checked=showNames();$('names').onchange=e=>{put('mock.names',e.target.checked);draw()};
+
+  /* ---------- feedback report ---------- */
+  let notes=get('mock.notes',[]);
+  const asJSON=()=>JSON.stringify({app:'ShortsForge layout mock',date:new Date().toISOString(),notes},null,2);
+  const asMD=()=>'# Feedback report\n\n'+notes.map((n,i)=>`${i+1}. ${n.text} _(${n.at})_`).join('\n')+'\n';
+  function list(){const u=$('fbl');u.textContent='';notes.forEach((n,i)=>{const li=document.createElement('li');li.innerHTML='<span></span><button aria-label="Copy this note">Copy</button><button class="ico" aria-label="Delete this note">&#10005;</button>';
+    li.firstChild.textContent=n.text+'  ('+n.at+')';const [c,d]=li.querySelectorAll('button');c.onclick=()=>copy(n.text);d.onclick=()=>{notes.splice(i,1);put('mock.notes',notes);list()};u.append(li)});
+    if(!notes.length){const li=document.createElement('li');li.textContent='No notes yet. Add the first one above.';u.append(li)}$('fbout').value=notes.length?asMD():''}
+  async function copy(t){try{await navigator.clipboard.writeText(t);toast('Copied')}catch(e){$('fbout').value=t;$('fbout').select();toast('Select and copy the text below')}}
+  $('fbadd').onclick=()=>{const t=$('fbt').value.trim();if(!t){toast('Write a note first');return}notes.push({text:t,at:new Date().toLocaleString()});put('mock.notes',notes);$('fbt').value='';list()};
+  $('fbcopy').onclick=()=>copy(notes.length?notes[notes.length-1].text:'');$('fball').onclick=()=>copy(asMD());
+  $('fbclear').onclick=()=>{notes=[];put('mock.notes',notes);list()};
+  function dl(name,text,type){try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.append(a);a.click();a.remove();toast('Download started. If nothing happens, copy the text below.')}catch(e){toast('Download blocked: copy the text below')}$('fbout').value=text}
+  $('fbjson').onclick=()=>dl('feedback.json',asJSON(),'application/json');$('fbmd').onclick=()=>dl('feedback.md',asMD(),'text/markdown');
+  list();draw();fit();
+})();
+</script>
+</body></html>

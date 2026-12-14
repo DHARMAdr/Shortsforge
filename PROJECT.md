@@ -4,7 +4,7 @@
 > To continue later, give this file and the repo https://github.com/DHARMAdr/Shortsforge to Claude (see Part 7).
 > (The same files also live in https://github.com/DHARMAdr/Video-Ai, the earlier repo. Shortsforge is the copy that has v0.19 and later.)
 
-Current version: **0.22.0** (editor workspace layout: resizable panels, one-screen editor, tidier Settings and Forge dock) | Last updated: **2026-12-14**
+Current version: **0.27.0** (editor layout on top of v0.26, preview of transitions/pixelate/mirror, optional GPU export, effects catalogue, mock site) | Last updated: **2026-12-14**
 
 **Contents:** 1 Overview - 2 Project plan - 3 User guide - 4 How it is built - 5 Test status - 6 History - 7 Resume prompt
 
@@ -1129,14 +1129,15 @@ becomes one clip (the WASTED clip's 14 s lead-up covers it).
   - **Windows checks in the build**: `packaging/test_window.py` opens a real Windows window (tkinter) and drives the SAME `winmodes` code (big/normal, title bar on/off, minimise); a "Signing dry run" step signs a COPY of the exe with a throw-away certificate. Both are information-only (`continue-on-error`) and show up in the build log. They prove the commands work on Windows; real signing still needs your certificate (`packaging/SIGNING.md`).
   - **Still for a human**: a lawyer should read the legal pages before you sell anything; the real signing certificate.
 
-**v0.22.0 (2026-12-14, editor layout pass - layout only, no feature removed)**
-- Cause of the old problems: the editor page scrolled as a whole, the preview and inspector had fixed sizes, the Forge dock floated over the timeline, and Settings had two scroll areas.
-- New `static/layout.js` (plain JS, the editor is not React so `react-resizable-panels` was NOT used): the editor is one full-height column (preview row, timeline); two draggable dividers (preview/inspector and preview/timeline) with mouse, touch, arrow keys, Home/End, double-click reset, saved in localStorage `sf.layout`; respects "Lock panels"; "Reset panels" also resets them. The timeline takes 35-45% of the free height by default, grows for new tracks, and scrolls inside itself; the preview is sized from its row (`--box`) so it cannot overflow. "Timelines" and "Sequences" bars share one row; "Move a part to another timeline" is a folded option. The inspector scrolls alone and keeps Draft preview / Export pinned at its bottom.
-- CSS (end of the main style block in `index.html`): z-index scale (`--z-sticky/dock/toast/menu/tooltip/modal`), Settings dialog = one scroll area, centred title, small X, click-outside and Esc close; Forge dock = input, mic and a round Send icon grouped at the right, no overlap with the timeline.
-- Fix found by the icon test: the Send button now uses the existing `send` icon.
-- Tests: `tests/test_v022_layout.py` (3, static checks). A Playwright probe (not in repo) checked 1280x720, 1366x768, 1600x900, 1920x1080: no page scroll, preview >= 140px tall, timeline fully on screen, dock does not cover the timeline, tracks added without errors: 36/36.
-- NOT done yet (planned next): live preview of the effects/transitions the export already supports (shake, zoom, glitch, vhs, vignette, sharpen... and transition blending are still export-only), optional NVENC export, effects catalogue, standalone mock website. Export speed: old v0.18.1 and this version measured the same on a 2-core sandbox (21-26 s, 48-51 s); no GPU here so the NVENC path is untested.
-- NOT tested: a real PC window, GPU, the Windows/Mac builds, real user media.
+**v0.27.0 (2026-12-14, editor layout pass on top of v0.26 + preview + optional GPU)** - nothing removed.
+(v0.22-v0.26 were made by other sessions; see `git log`. This entry covers only v0.27.)
+- LAYOUT (`static/layout.js` + CSS at the end of the main style block in `index.html`). Plain JS: the editor is not React, so `react-resizable-panels` was NOT used. The editor is one full-height column (preview row + timeline), with two draggable dividers (preview/inspector, preview/timeline): mouse, touch, arrow keys, Home/End, double-click reset, saved as `sf.layout`; they obey "Lock panels"; "Reset panels" resets them. The timeline takes 35-45% of the free height, grows for new tracks and then scrolls inside itself; the preview size comes from its row (`--box`). "Timelines" + "Sequences" bars share one row; "Move a part..." is a folded option. The inspector scrolls alone with Draft preview / Export pinned. z-index scale `--z-*`. Settings: one scroll area, X, Esc, click outside. Forge dock: input + mic + round Send icon, no overlap with the timeline.
+- PREVIEW (`editor.js`): transitions between main pieces now show in the window (`transitionLook`; the NEW piece is revealed in the transition's style - a stand-in, not a true blend); pixelate and mirror split are drawn on a canvas (`paintCanvasFx`; works for the piece's effect and for effect clips); glitch is stronger. Full list, what differs from export: `docs/EFFECTS-CATALOGUE.md`.
+- EXPORT: `editor.py` `gpu_available()` / `_vcodec()`: opt-in graphics-card encoding (`SHORTSFORGE_GPU=1`, NVIDIA `h264_nvenc`), probed once, falls back to libx264 on any failure. Default is unchanged (CPU, same quality). NOT run on a real GPU.
+- MOCK SITE: `docs/mock-editor/` (open `index.html`; also zipped as `shortsforge-layout-mock.zip` next to `docs/`).
+- TESTS: `tests/test_v022_layout.py`, `tests/test_v027_gpu_and_fx.py`; browser checks in `tests/ui/` (`python tests/ui/run_ui_checks.py`, needs Playwright; 36 layout + interaction checks passed on this build at 1280x720, 1366x768, 1600x900, 1920x1080). A Playwright run also confirmed the wipe transition moves from inset 92% to 39% across the overlap and that the pixelate/mirror canvas draws.
+- Export speed: old v0.18.1 and the v0.21 code measured the same on a 2-core sandbox (21-26 s single / multi-track, about 50 s for 3 pieces + effects); the slowdown could not be reproduced. v0.26 export was not re-measured.
+- NOT tested: real PC window, real GPU, Windows/Mac installers, your own media. Still planned: adjustable effect strength, true two-piece cross-fade preview, real sharpen/grain/glow previews.
 
 *(Add a new line here every time something changes.)*
 
