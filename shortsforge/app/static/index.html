@@ -782,6 +782,98 @@
   html:not([data-look="studio"]) .mnl button, html:not([data-look="studio"]) #spellMenu button { border: 0; background: transparent; height: 30px; border-radius: 6px; }
   html:not([data-look="studio"]) .mnl button:hover, html:not([data-look="studio"]) #spellMenu button:hover { background: color-mix(in srgb, var(--leader) 18%, transparent); }
   html:not([data-look="studio"]) .mnb { height: 30px; border: 0; }
+
+  /* =====================================================================================================
+     v0.22 WORKSPACE: a full-height editor with draggable dividers, a scrolling inspector, a timeline that
+     grows with its tracks, a compact Settings window and a tidy Forge bar.
+     WHY: the editor used to be one long page (the timeline fell below the screen, the right panel was a fixed
+          340 px box and the Forge bar floated on top of the tracks).
+     HOW: when the Editor is shown, #view-editor becomes a column that fills the window. The preview row has
+          a height set by layout.js (--top-h) and the timeline takes what is left. Two thin dividers
+          (.split-h, .split-v) are dragged with mouse, finger or keyboard. Only the timeline body and the
+          inspector scroll, never the whole window.
+     HOW TO IMPROVE: let the library and the toolbars be dragged into other places (the old panel grips still work).
+     ===================================================================================================== */
+  /* One list of layers, lowest to highest. Use these names instead of loose numbers. */
+  :root { --z-sticky: 2; --z-dock: 30; --z-toast: 40; --z-menu: 90; --z-tooltip: 95; --z-modal: 110; }
+  .tmenu { z-index: var(--z-menu); }
+  .dock { z-index: var(--z-dock); }
+  .toast { z-index: var(--z-toast); }
+  @media (min-width: 861px) {
+    .stage:has(#view-editor:not([hidden])) { overflow: hidden; }
+    #view-editor:not([hidden]) { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: 8px 14px 72px; gap: 6px; overflow: auto; }
+    body:has(.dock.mini) #view-editor:not([hidden]) { padding-bottom: 56px; }
+    body:not(.hasdock) #view-editor:not([hidden]) { padding-bottom: 8px; }
+    #view-editor > * { flex: none; min-width: 0; margin-top: 0; margin-bottom: 0; }
+    #view-editor .ebar { align-items: center; gap: 6px 8px; }
+    #view-editor .ebar h1 { font-size: 18px; margin: 0 8px 0 0; }
+    #view-editor .emain { flex: 0 0 var(--top-h, 46%); min-height: 150px; margin: 0; gap: 0; display: grid; grid-template-columns: minmax(0, 1fr) 10px var(--side-w, 340px); }
+    #view-editor .eleft { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+    #view-editor .eleft > .stages { flex: 1 1 0; min-height: 0; justify-content: center; align-items: center; overflow: hidden; }
+    #view-editor .eleft > .stages > .estage { margin: 0; }
+    #view-editor .eleft > :not(.stages) { flex: none; }
+    #view-editor .eside { max-height: none; min-height: 0; min-width: 0; height: 100%; overflow-y: auto; overflow-x: hidden; align-content: start; scrollbar-gutter: stable; gap: 6px; padding: 8px 10px; }
+    #view-editor .eside > .wrap:last-of-type { position: sticky; bottom: -8px; z-index: var(--z-sticky); background: var(--panel); padding: 6px 0; border-top: 1px solid var(--rule); }
+    #view-editor .eside > #eInspector > h2 { font-size: 14px; margin: 0 0 4px; }
+    #view-editor .elib { margin: 0; padding: 4px 8px; gap: 4px; }
+    #view-editor .libgrid { padding: 2px 2px 4px; }
+    #view-editor .libgrid .chip { height: 54px; min-width: 84px; }
+    #view-editor .libtabs { display: flex; flex-wrap: wrap; gap: 4px; }
+    #view-editor .tlwrap { flex: 1 1 auto; height: auto; max-height: none; min-height: 96px; resize: none; }
+    #view-editor .tlwrap.fixed { flex: 0 0 var(--tl-h); }
+    #view-editor details.moveopt { border: 1px solid var(--rule); border-radius: 8px; padding: 2px 8px; }
+    #view-editor details.moveopt > summary { cursor: pointer; font-size: 13px; color: var(--muted); padding: 3px 0; }
+    #view-editor .seqbar { margin: 0; padding: 3px 6px; }
+    /* the editor preview: explicit size from --box (set by layout.js), so it can never overflow its row */
+    #view-editor .eleft > .stages > .estage { min-width: 0; height: var(--box); width: calc(var(--box) * var(--ar)); max-width: 100%; }
+    #view-editor .seqrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    #view-editor .seqrow > .seqbar { flex: 1 1 auto; }
+    #view-editor .seqrow > #eTlBar .hint { display: none; }
+    #view-editor .ebar select, #view-editor .panelbar select { height: 30px; font-size: 12.5px; padding: 0 6px; }
+    #view-editor .ebar .tools select { width: 112px; }
+    #view-editor .panelbar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+    #view-editor .panelbar .sync { font-size: 12.5px; white-space: nowrap; }
+    #view-editor .libtabs button { min-height: 28px; height: 28px; padding: 0 9px; font-size: 13px; }
+    #view-editor .libgrid .chip { height: 46px; font-size: 12px; padding: 3px 8px; }
+    #view-editor .libgrid .chip svg.i { width: 18px; height: 18px; }
+  }
+  /* The dividers. A wide invisible grab area, a thin line that lights up on hover. */
+  .split-h, .split-v { position: relative; flex: none; touch-action: none; z-index: var(--z-sticky); }
+  .split-h { width: 10px; cursor: col-resize; }
+  .split-v { height: 10px; cursor: row-resize; margin: -2px 0; }
+  .split-h::before, .split-v::before { content: ""; position: absolute; border-radius: 2px; background: var(--rule); transition: background .12s; }
+  .split-h::before { left: 4px; top: 6px; bottom: 6px; width: 2px; }
+  .split-v::before { top: 4px; left: 6px; right: 6px; height: 2px; }
+  .split-h:hover::before, .split-v:hover::before, .split-h.drag::before, .split-v.drag::before, .split-h:focus-visible::before, .split-v:focus-visible::before { background: var(--leader); }
+  .split-h:focus-visible, .split-v:focus-visible { outline: 2px solid var(--leader); outline-offset: -2px; border-radius: 4px; }
+  body.dragging-split, body.dragging-split * { user-select: none !important; }
+  body.dragging-split.h, body.dragging-split.h * { cursor: col-resize !important; }
+  body.dragging-split.v, body.dragging-split.v * { cursor: row-resize !important; }
+  body.panels-locked .split-h, body.panels-locked .split-v { pointer-events: none; opacity: .35; }
+  @media (max-width: 860px) { .split-h, .split-v { display: none; } }
+
+  /* ---- Settings window: one scrollbar (the body), a slim header with a centred title and a small X ---- */
+  #settings[open] { display: flex; flex-direction: column; overflow: hidden; max-height: calc(100dvh - 24px); }
+  #settings .dlg-head { flex: none; display: grid; grid-template-columns: 36px 1fr 36px; align-items: center; padding: 6px 8px; min-height: 0; }
+  #settings .dlg-head h1 { grid-column: 2; margin: 0; text-align: center; font-size: 16px; line-height: 1.2; }
+  #settings .dlg-head #closeSettings { grid-column: 3; justify-self: end; width: 30px; min-width: 30px; height: 30px; padding: 0; border-color: transparent; background: transparent; }
+  #settings .dlg-head #closeSettings:hover { background: var(--rule); }
+  #settings .dlg-body { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; overflow-x: hidden; padding: 12px 16px; gap: 14px; overscroll-behavior: contain; }
+  #settings .dlg-body section { gap: 6px; }
+  #settings .dlg-body h2 { margin: 0; font-size: 15px; }
+  #settings input, #settings select { min-height: 32px; height: 32px; }
+  #settings input[type=checkbox], #settings input[type=radio] { height: auto; min-height: 0; }
+
+  /* ---- Forge bar: the microphone and Send sit together at the right end of the text box ---- */
+  .dock form { gap: 4px; padding: 4px 6px; }
+  .dock input[type=text] { order: 1; height: 36px; }
+  .dock .fold { order: 0; }
+  .dock .mic { order: 2; box-shadow: none; border: 0; background: transparent; width: 36px; min-width: 36px; height: 36px; }
+  .dock .mic:hover { background: var(--rule); }
+  .dock .mic:focus-visible { outline: 2px solid var(--leader); outline-offset: 1px; }
+  .dock form .primary { order: 3; width: 36px; min-width: 36px; height: 36px; padding: 0; border-radius: 50%; }
+  .dock .fold { width: 32px; min-width: 32px; height: 36px; }
+  .dock .mic[aria-pressed="true"] { background: color-mix(in srgb, var(--kill, #d33) 18%, transparent); }
 </style>
 </head>
 <body>
@@ -1299,7 +1391,7 @@
 
 <!-- ===== settings dialog (PC only) ===== -->
 <dialog id="settings" aria-labelledby="settingsTitle">
-  <div class="dlg-head"><h1 id="settingsTitle">Settings</h1><button type="button" id="closeSettings" class="quiet">Close</button></div>
+  <div class="dlg-head"><h1 id="settingsTitle">Settings</h1><button type="button" id="closeSettings" class="quiet ico" data-icon="x" aria-label="Close settings" title="Close (Esc)">Close</button></div>
   <div class="dlg-body">
     <section>
       <h2>Look of the app</h2>
@@ -1430,7 +1522,7 @@
   <form id="dockForm" autocomplete="off">
     <button type="button" class="mic quiet" id="dockMic" data-icon="mic" aria-label="Speak a command" title="Speak a command"></button>
     <input type="text" id="dockInput" placeholder="Tell Forge what to do, by typing or speaking. Example: cut 2 to 6 minutes" aria-label="Command for Forge" maxlength="4000">
-    <button type="submit" class="primary">Send</button>
+    <button type="submit" class="primary ico" data-icon="send" aria-label="Send to Forge" title="Send (Enter)">Send</button>
     <button type="button" class="quiet fold" id="dockFold" data-icon="chevron-right" aria-label="Collapse the command bar to just the microphone" title="Collapse (the microphone keeps working)"></button>
   </form>
 </div>

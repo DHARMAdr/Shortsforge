@@ -4,7 +4,7 @@
 > To continue later, give this file and the repo https://github.com/DHARMAdr/Shortsforge to Claude (see Part 7).
 > (The same files also live in https://github.com/DHARMAdr/Video-Ai, the earlier repo. Shortsforge is the copy that has v0.19 and later.)
 
-Current version: **0.21.0** (Windows + Mac apps, phone page, many games, multi-track editor) | Last updated: **2026-12-08**
+Current version: **0.22.0** (editor workspace layout: resizable panels, one-screen editor, tidier Settings and Forge dock) | Last updated: **2026-12-14**
 
 **Contents:** 1 Overview - 2 Project plan - 3 User guide - 4 How it is built - 5 Test status - 6 History - 7 Resume prompt
 
@@ -1068,6 +1068,15 @@ becomes one clip (the WASTED clip's 14 s lead-up covers it).
 - **Valorant algorithm doc**: `docs/VALORANT-KILL-ALGORITHM.md` explains every step of the kill finder. Core files (`killfeed.py`, `namefeed.py`, `picture.py`, `calibrate.py`, `games/valorant.json`) are byte-identical to Video-Ai v0.18.1; `highlights.py` differs only in `hashtags_for` (per-game tags).
 - Tests: `tests/test_v021_packaging.py` (6). Packaged-app mock (Linux frozen build): Valorant 3-kill + single kill, GTA WASTED + CHAOS, PUBG auto-detect, manifest, game menu: 15/15; Valorant output identical to v0.18.1 on the same video; Playwright iPhone + desktop page: 15/15.
 - **Honest limits**: the Windows build of this version, the Mac build, a real phone, the real window/installer, and real GTA/PUBG/X-Men footage were NOT tested by me (no GitHub token in my session to run/watch the workflows). Mac workflow is written from docs: if it fails, the run log names the step. The phone link changes at every app start (new token) - scan the QR again.
+
+**v0.22.0 (2026-12-14, editor layout pass - layout only, no feature removed)**
+- Cause of the old problems: the editor page scrolled as a whole, the preview and inspector had fixed sizes, the Forge dock floated over the timeline, and Settings had two scroll areas.
+- New `static/layout.js` (plain JS, the editor is not React so `react-resizable-panels` was NOT used): the editor is one full-height column (preview row, timeline); two draggable dividers (preview/inspector and preview/timeline) with mouse, touch, arrow keys, Home/End, double-click reset, saved in localStorage `sf.layout`; respects "Lock panels"; "Reset panels" also resets them. The timeline takes 35-45% of the free height by default, grows for new tracks, and scrolls inside itself; the preview is sized from its row (`--box`) so it cannot overflow. "Timelines" and "Sequences" bars share one row; "Move a part to another timeline" is a folded option. The inspector scrolls alone and keeps Draft preview / Export pinned at its bottom.
+- CSS (end of the main style block in `index.html`): z-index scale (`--z-sticky/dock/toast/menu/tooltip/modal`), Settings dialog = one scroll area, centred title, small X, click-outside and Esc close; Forge dock = input, mic and a round Send icon grouped at the right, no overlap with the timeline.
+- Fix found by the icon test: the Send button now uses the existing `send` icon.
+- Tests: `tests/test_v022_layout.py` (3, static checks). A Playwright probe (not in repo) checked 1280x720, 1366x768, 1600x900, 1920x1080: no page scroll, preview >= 140px tall, timeline fully on screen, dock does not cover the timeline, tracks added without errors: 36/36.
+- NOT done yet (planned next): live preview of the effects/transitions the export already supports (shake, zoom, glitch, vhs, vignette, sharpen... and transition blending are still export-only), optional NVENC export, effects catalogue, standalone mock website. Export speed: old v0.18.1 and this version measured the same on a 2-core sandbox (21-26 s, 48-51 s); no GPU here so the NVENC path is untested.
+- NOT tested: a real PC window, GPU, the Windows/Mac builds, real user media.
 
 *(Add a new line here every time something changes.)*
 
