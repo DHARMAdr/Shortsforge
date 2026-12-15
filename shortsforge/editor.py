@@ -121,6 +121,7 @@ def clean_output(raw) -> dict:
         out["fit"] = raw["fit"]
     if raw.get("bar_color"):
         out["bar_color"] = _bar_color(raw["bar_color"])
+    out["mingle"], out["manual"] = bool(raw.get("mingle")), bool(raw.get("manual"))     # v0.29: only remembered for the editor
     return out
 
 
@@ -344,7 +345,7 @@ def clean(timeline: dict) -> dict:
                       "size": _num(raw.get("size"), 80, 20, 300), "color": color,
                       "style": _choice(raw.get("style"), TEXT_STYLES, "outline"),
                       "rotate": _num(raw.get("rotate"), 0.0, -360.0, 360.0), "mirror": bool(raw.get("mirror")),
-                      "pop": bool(raw.get("pop", True)),
+                      "pop": bool(raw.get("pop", True)), "alt": layers.clean_alt(raw.get("alt")),
                       "anim": _choice(raw.get("anim"), TEXT_ANIMATIONS,
                                       "pop" if raw.get("pop", True) else "none")})
 
@@ -641,6 +642,14 @@ def render(timeline: dict, out_file, log=print, preview: bool = False, output=No
     plan = clean(timeline)
     if output:
         plan.update(clean_output(output))
+    if output:                                  # v0.29: this output's own layout (made in the second preview) replaces the main one
+        shape = plan["aspect"]
+        for item in plan["overlays"] + plan["texts"]:
+            own = (item.get("alt") or {}).get(shape)
+            if own:
+                item.update({k: v for k, v in own.items() if k in ("x", "y", "scale", "size", "rotate") and k in item})
+                if item.get("keyframes") and ("x" in own or "y" in own or "scale" in own):
+                    item["keyframes"] = []      # hand-placed here: the main keyframe path would override it
     width, height = canvas_size(plan, preview)
     base_h = SIZES.get(plan["aspect"], (0, 0))[1] or height
     shrink = height / base_h if base_h else 1                     # text grows and shrinks with the picture

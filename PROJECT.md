@@ -1147,6 +1147,15 @@ becomes one clip (the WASTED clip's 14 s lead-up covers it).
 - Export speed: old v0.18.1 and the v0.21 code measured the same on a 2-core sandbox (21-26 s single / multi-track, about 50 s for 3 pieces + effects); the slowdown could not be reproduced. v0.26 export was not re-measured.
 - NOT tested: real PC window, real GPU, Windows/Mac installers, your own media. Still planned: adjustable effect strength, true two-piece cross-fade preview, real sharpen/grain/glow previews.
 
+**v0.29.0 (2026-12-15, editor layout/scroll pass + second-preview layout + Mingle)** - nothing removed.
+- SECOND PREVIEW (`editor.js`, `editor_layers.py`, `editor.py`, `index.html`): preview 2 now draws every overlay/sticker/text and you can drag, resize (corner grip or wheel) items inside it. Each item stores its own place for that output in `item.alt["9:16"]` = {x,y,scale,size,rotate}; the main layout is untouched. "Keep both previews in sync" only follows TIME. Export applies `alt` per output in `editor.render`.
+- MINGLE checkbox (same line as the sync / one-preview boxes): one click re-fits the main layout (text, stickers) into the output's shape (`mingleNow`). Editing by hand in preview 2 sets `outputs[0].manual` and the box hides itself.
+- TIMELINE (`layout.js`, CSS): the timeline is as tall as its tracks, never compressed, no inner vertical scroll; the preview row height depends only on the window, so adding tracks never moves the divider. The Editor Workspace (`#view-editor`) scrolls vertically. A real horizontal scrollbar sits under the tracks. Wheel: Shift/sideways = tracks left/right, plain wheel scrolls the workspace, Ctrl = zoom. After clicking the ruler or empty timeline space: Left/Right scroll tracks, Up/Down scroll the workspace.
+- PANELS: the layout last chosen in "Panels..." (`sf.layouts.active`) loads on open; "Default layout" clears it; dividers are re-measured after every layout change.
+- CLIPPING: root cause was the global `select` padding (26px each side); now small on the text side. "Go to" is wider and accepts words ("5 minutes", "1 hour 30 min"). NOTE: the app mirrors `sf*` localStorage keys to the server (`/api/prefs`), so tests that set localStorage must wait ~1 s before reloading.
+- TESTS: `tests/test_v029_second_preview.py`; browser checks (Playwright, not in repo): 1/5/10/20 tracks, arrows, layout restore.
+- NOT done / not tested: tooltips naming the scroll areas (Phase 7), full sweep of every tab for clipped text, the Output-panel title at tiny sizes, real PC window.
+
 *(Add a new line here every time something changes.)*
 
 ---

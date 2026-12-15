@@ -147,8 +147,10 @@
   .endmark { position: absolute; top: 23px; bottom: 0; width: 0; border-left: 2px dashed #ffb36a; z-index: 3; pointer-events: none; }
   .endarrow { position: absolute; top: 9px; left: -7px; width: 12px; height: 14px; cursor: ew-resize; pointer-events: auto; background: #ffb36a; clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%); touch-action: none; }
   .endmark.manual .endarrow { background: #ffd08a; }
-  .tlwrap > .tl { flex: 1 1 auto; min-width: 0; border: 0; border-radius: 0; max-height: none; background: transparent; overflow-x: auto; overflow-y: hidden; align-self: flex-start; scrollbar-width: none; }
-  .tlwrap > .tl::-webkit-scrollbar { display: none; height: 0; }   /* v0.25: the bar is hidden; drag, wheel, touch or arrow keys scroll */
+  .tlwrap > .tl { flex: 1 1 auto; min-width: 0; border: 0; border-radius: 0; max-height: none; background: transparent; overflow-x: scroll; overflow-y: hidden; align-self: stretch; scrollbar-width: thin; }
+  .tlwrap > .tl::-webkit-scrollbar { height: 12px; }   /* v0.29: a real horizontal bar sits under the tracks (also under empty space) */
+  .tlwrap > .tl::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 6px; }
+  #eTracks { min-height: calc(100% - 14px); }
   .rlabel { position: sticky; left: 4px; z-index: 5; font-style: normal; font-size: 10px; color: var(--muted, #8aa); padding: 0 6px; background: var(--panel); pointer-events: none; }
   .zoombox { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 32px; vertical-align: middle; }
   .zoombox .zi { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; }
@@ -1039,7 +1041,7 @@
     #view-editor .etools .hint { font-size: 12px; }
     #view-editor .elib { padding: 4px 8px; }
     /* v0.28: the transport row (play, seek, time, go-to, speed, volume, fullscreen) stays on ONE line so the preview keeps its height */
-    #view-editor #eJump { width: 84px; min-width: 0; } #view-editor #eSpeed { width: 64px; min-width: 0; } #view-editor #eSeek { min-width: 80px; }
+    #view-editor #eJump { width: 104px; min-width: 70px; flex: 0 1 104px; text-overflow: clip; padding-left: 6px; padding-right: 6px; } #view-editor #eSpeed { width: 72px; min-width: 56px; flex: 0 1 72px; } #view-editor #eSeek { min-width: 80px; }
     #eLib.folded .libwrap { display: none; }
     #eLib .libfold { font-size: 12px; min-height: 26px; padding: 0 8px; white-space: nowrap; flex: 0 0 auto; }
     #view-editor .seqrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -1053,6 +1055,14 @@
     #view-editor .libgrid .chip { height: 46px; font-size: 12px; padding: 3px 8px; }
     #view-editor .libgrid .chip svg.i { width: 18px; height: 18px; }
   }
+  /* v0.29 ROOT CAUSE of clipped text: the global select rule reserves 26px of padding on BOTH sides (for the arrow), so
+     any narrow select or small-font box has almost no room for its text. Shared fix: the left padding is small, only the
+     arrow side keeps room, and the text may use all that is left. */
+  select { padding-left: 8px; padding-right: 24px; text-overflow: ellipsis; min-width: 0; }
+  .eside select, .eside input:not([type=checkbox]):not([type=range]) { min-width: 0; max-width: 100%; }
+  .pbar input, .pbar select { box-sizing: border-box; }
+  .eside .wrap, .eside label { min-width: 0; }
+  .eside label { overflow-wrap: anywhere; }
   /* The dividers. A wide invisible grab area, a thin line that lights up on hover. */
   .split-h, .split-v { position: relative; flex: none; touch-action: none; z-index: var(--z-sticky); }
   .split-h { width: 10px; cursor: col-resize; }
@@ -1361,6 +1371,7 @@
           </div>
           <div class="stagebar" id="eStageBar" hidden>
             <label class="sync"><input type="checkbox" id="eSync" checked> Keep both previews in sync</label>
+            <label class="sync" id="eMingleBox" hidden title="Copy the main layout (text, stickers, pictures) into the second output, fitted to its shape. Goes away when you change the second preview by hand."><input type="checkbox" id="eMingle"> Mingle</label>
             <label class="sync" title="Hide the second preview. The second output is still made when you export."><input type="checkbox" id="eOnlyOne"> Show only one preview</label>
           </div>
           <div class="pbar" role="group" aria-label="Player controls">

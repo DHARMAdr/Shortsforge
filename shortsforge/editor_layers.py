@@ -79,6 +79,25 @@ def is_emoji_name(source: str) -> bool:
     return 0 < len(ch) <= 12 and all(ord(c) > 0x2000 or c in "\u00a9\u00ae" for c in ch)
 
 
+def clean_alt(raw) -> dict:
+    """v0.29: a picture's or text's OWN place in an extra output: {"9:16": {"x","y","scale"|"size","rotate"}}.
+
+    WHY: the second preview can have its own layout; the export of that output must use the same numbers.
+    HOW: only known keys, clamped; at most 4 outputs; anything else is dropped.
+    """
+    out = {}
+    if not isinstance(raw, dict):
+        return out
+    limits = {"x": (-0.5, 1.5), "y": (-0.5, 1.5), "scale": (0.03, 3.0), "size": (20.0, 300.0), "rotate": (-360.0, 360.0)}
+    for shape, vals in list(raw.items())[:4]:
+        if not isinstance(vals, dict):
+            continue
+        clean = {k: number(vals.get(k), lo, lo, hi) for k, (lo, hi) in limits.items() if vals.get(k) is not None}
+        if clean:
+            out[str(shape)[:12]] = clean
+    return out
+
+
 def clean_overlays(raw) -> list:
     out = []
     for item in (raw or [])[:MAX_OVERLAYS]:
@@ -102,6 +121,7 @@ def clean_overlays(raw) -> list:
                     "opacity": number(item.get("opacity"), 1.0, 0.05, 1.0),
                     "rotate": number(item.get("rotate"), 0.0, -360.0, 360.0),
                     "mirror": bool(item.get("mirror")), "reverse": bool(item.get("reverse")) and kind == "video",
+                    "alt": clean_alt(item.get("alt")),
                     "stabilize": bool(item.get("stabilize")), "enhance": bool(item.get("enhance")),
                     "denoise": bool(item.get("denoise")), "voice": bool(item.get("voice")),
                     "chroma": colour(item.get("chroma")),

@@ -79,7 +79,7 @@
   function trackNeed() {                                             // height the track rows want (ruler + rows + scrollbar)
     const heads = $('#eHeads'), tracks = $('#eTracks');
     const h = Math.max(heads ? heads.scrollHeight : 0, tracks ? tracks.scrollHeight : 0);
-    return h + 18;                                                   // room for the horizontal scrollbar
+    return h + 20;                                                   // room for the horizontal scrollbar
   }
   function freeSpace() {                                             // window height not used by the other rows
     const cs = getComputedStyle(view), gap = parseFloat(cs.rowGap) || 0;
@@ -99,15 +99,15 @@
     if (free <= 0) return;
     const need = trackNeed();
     const trackCount = document.querySelectorAll('#eHeads .thead').length;
-    if (trackCount > lastTracks && lastTracks >= 0 && tlManual !== null) tlManual = Math.max(tlManual, need);   // a new track must fit
     lastTracks = trackCount;
+    // v0.29: the timeline is as tall as its tracks (never compressed, never scrolling inside). The preview row keeps a
+    // steady size worked out from the window alone, so adding a track never moves the divider or the player.
+    // When tracks + preview are taller than the window, the Editor Workspace (#view-editor) scrolls.
     const maxTl = Math.max(MIN_TL, free - MIN_TOP);
-    let tl;
-    if (tlManual !== null) tl = tlManual;
-    else tl = Math.min(Math.max(need, free * 0.35), free * 0.45, Math.max(MIN_TL, free - PREFER_TOP));   // v0.28: never squeeze the preview below PREFER_TOP just for tracks   // 35-45% of the room; the preview keeps the rest (a few tracks need little, many tracks scroll)
-    //   // default: balanced; grows to show tracks while the preview keeps a usable size
-    tl = Math.min(maxTl, Math.max(MIN_TL, tl));
-    const top = Math.max(MIN_TOP, free - tl);
+    const baseTl = Math.max(MIN_TL, Math.min(free * 0.38, free - PREFER_TOP));          // the timeline's share when it has few tracks
+    const wanted = tlManual !== null ? tlManual : baseTl;                              // a hand-set height is a floor, not a cap
+    const tl = Math.max(MIN_TL, wanted, need);                                         // never smaller than the tracks need
+    const top = Math.max(MIN_TOP, free - Math.min(maxTl, Math.max(MIN_TL, wanted)));   // preview row ignores the track count
     view.style.setProperty('--top-h', px(top));
     view.style.setProperty('--tl-h', px(tl));
     wrap.classList.add('fixed');
@@ -202,5 +202,27 @@
     tabs.addEventListener('click', e => { if (e.target.closest('[data-lib]') && lib.classList.contains('folded')) apply(false, true); });
     tabs.append(b);
     apply(stored === null ? innerHeight < 820 : !!stored, false);
+  })();
+
+  // ---- v0.29: temporary names for the scroll areas -----------------------------------------------------
+  // WHY: with two levels of scrolling you should be able to tell which one the mouse is over.
+  // HOW: hovering a scroll area for ~1.5 s shows its name in a small label that fades out by itself after ~2 s.
+  // HOW TO IMPROVE: let people switch the labels off in Settings.
+  (function scrollNames() {
+    const AREAS = [['#eScroll', 'Timeline Horizontal Scroll'], ['.eside', 'Properties Panel Scroll'], ['#view-editor', 'Editor Workspace Scroll']];
+    const tip = document.createElement('div');
+    tip.setAttribute('aria-hidden', 'true');
+    tip.style.cssText = 'position:fixed;z-index:95;pointer-events:none;padding:3px 8px;border-radius:6px;font-size:12px;background:var(--panel);color:var(--ink);border:1px solid var(--rule);opacity:0;transition:opacity .4s;';
+    document.body.append(tip);
+    let timer = null, current = null;
+    const pick = t => { for (const [sel, name] of AREAS) if (t.closest && t.closest(sel)) return name; return null; };   // the innermost area wins (list is inner to outer)
+    document.addEventListener('pointermove', e => {
+      const name = view.hidden ? null : pick(e.target);
+      if (name === current) { tip.style.left = Math.min(innerWidth - 210, e.clientX + 14) + 'px'; tip.style.top = (e.clientY + 18) + 'px'; return; }
+      current = name; clearTimeout(timer); tip.style.opacity = '0';
+      if (!name) return;
+      timer = setTimeout(() => { tip.textContent = name; tip.style.left = Math.min(innerWidth - 210, e.clientX + 14) + 'px'; tip.style.top = (e.clientY + 18) + 'px'; tip.style.opacity = '1';
+        timer = setTimeout(() => { tip.style.opacity = '0'; }, 2000); }, 1500);
+    }, { passive: true });
   })();
 })();

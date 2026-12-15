@@ -927,16 +927,24 @@
     e.preventDefault(); found[2]();
   });
   scroller.addEventListener('wheel', e => {
+    // v0.29: Ctrl+wheel = zoom; Shift+wheel or a sideways wheel = scroll the tracks left/right;
+    // a plain up/down wheel is NOT swallowed any more, so it scrolls the Editor Workspace (the page around the timeline).
     if (e.ctrlKey) { e.preventDefault(); zoom(e.deltaY < 0 ? 1.2 : 1 / 1.2); }
-    else { e.preventDefault(); scroller.scrollLeft += (e.deltaX || e.deltaY); }   // v0.25: plain wheel scrolls sideways (the bar is hidden)
+    else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { e.preventDefault(); scroller.scrollLeft += (e.deltaX || e.deltaY); }
   }, { passive: false });
-  // Arrow keys scroll after you click the ruler (the ruler keeps focus-like state in `rulerKeys`).
+  // Arrow keys after a click on the ruler OR on empty timeline space (WHY: you should not need to hit the tiny ruler):
+  //   Left / Right scroll the tracks sideways, Up / Down scroll the Editor Workspace up and down.
+  // A click on a clip, a button or a field clears this, so those keep their own arrow-key jobs.
   let rulerKeys = false;
-  tracks.addEventListener('pointerdown', e => { rulerKeys = !!e.target.closest('.ruler'); }, true);
+  const wrapEl = document.getElementById('eTlWrap');
+  (wrapEl || tracks).addEventListener('pointerdown', e => { rulerKeys = !e.target.closest('.item, button, input, select, textarea, .endarrow, .handle'); }, true);
+  document.addEventListener('pointerdown', e => { if (!e.target.closest('#eTlWrap')) rulerKeys = false; }, true);
   addEventListener('keydown', e => {
-    if (!rulerKeys || !['ArrowLeft', 'ArrowRight'].includes(e.key) || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target.tagName || ''))) return;
+    if (!rulerKeys || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key) || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target.tagName || ''))) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    e.preventDefault(); e.stopImmediatePropagation(); scroller.scrollLeft += (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 600 : 120);
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') scroller.scrollLeft += (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 600 : 120);
+    else { const ws = document.getElementById('view-editor'); if (ws) ws.scrollTop += (e.key === 'ArrowDown' ? 1 : -1) * (e.shiftKey ? 600 : 120); }
   }, true);
   // Drag the empty space right-to-left (or touch-swipe) to scroll. A click without moving still clears the selection (handled by emptyDown).
   scroller.addEventListener('pointerdown', e => {
@@ -1558,7 +1566,7 @@
       const dims = /^(\d+)x(\d+)$/.exec(first.aspect), ratio = dims ? +dims[1] / +dims[2] : first.aspect === 'original' ? (video.videoWidth || 16) / (video.videoHeight || 9) : first.aspect.split(':')[0] / first.aspect.split(':')[1];
       const c = $('#eStage2'); c.height = 300; c.width = Math.round(300 * ratio); c.dataset.ratio = ratio;   // drawn big, shown at the height of the main preview
       $('#eStage2Label').textContent = 'Output 2: ' + first.aspect + (line.outputs.length > 1 ? ' (+' + (line.outputs.length - 1) + ' more)' : '') + ' (preview is centred; the export follows "How the picture fits")';
-      mirror();
+      mirror(); second2Events(); drawMingle();
     }
   }
   // v0.24: the second preview now draws EVERYTHING the main preview shows, not just the main video.
@@ -1568,30 +1576,121 @@
   //      that the main preview is showing, placed by the same fractions (x, y, width, size) on the second frame.
   // HOW TO IMPROVE: copy text boxes, outlines and sticker emoji too.
   function paintSecond(c) {
-    const ctx = c.getContext('2d'), r = +c.dataset.ratio || 1;
+    const ctx = c.getContext('2d'), r = +c.dataset.ratio || 1, key = out2Key(), baseH = baseHeight(key);
     ctx.globalAlpha = 1; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, c.width, c.height);
     const vw = video.videoWidth, vh = video.videoHeight;
     if (vw && video.style.opacity !== '0') {
       let sw = vw, sh = vw / r; if (sh > vh) { sh = vh; sw = vh * r; }
       try { ctx.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, c.width, c.height); } catch (e) { /* not ready */ }
     }
+    hits2 = [];
     [...layers.children].filter(el => el.dataset && el.dataset.k).sort((a, b) => (+a.style.zIndex || 0) - (+b.style.zIndex || 0)).forEach(el => {
-      const px = v => parseFloat(v) / 100, x = px(el.style.left) * c.width, y = px(el.style.top) * c.height;
-      const turn = /rotate\((-?[\d.]+)deg\)/.exec(el.style.transform), flip = /scaleX\(-1\)/.test(el.style.transform);
+      const item = line[LIST[el.dataset.k]][+el.dataset.i], alt = (item && item.alt && item.alt[key]) || {};   // v0.29: this output's OWN place for the item
+      const px = v => parseFloat(v) / 100;
+      const fx = alt.x !== undefined ? alt.x : px(el.style.left), fy = alt.y !== undefined ? alt.y : px(el.style.top), x = fx * c.width, y = fy * c.height;
+      const turn = /rotate\((-?[\d.]+)deg\)/.exec(el.style.transform), flip = /scaleX\(-1\)/.test(el.style.transform), deg = alt.rotate !== undefined ? alt.rotate : (turn ? +turn[1] : 0);
       ctx.save(); ctx.globalAlpha = el.style.opacity === '' ? 1 : +el.style.opacity;
-      ctx.translate(x, y); if (turn) ctx.rotate(+turn[1] * Math.PI / 180); if (flip) ctx.scale(-1, 1);
+      ctx.translate(x, y); if (deg) ctx.rotate(deg * Math.PI / 180); if (flip) ctx.scale(-1, 1);
+      let w = 0, h = 0;
       try {
         if (el.dataset.k === 't') {
-          const size = parseFloat(el.style.fontSize) / 100 * c.height;            // cqh of the main stage = a share of the height
+          const size = (alt.size !== undefined ? alt.size : item.size) / baseH * c.height;       // same unit the export uses
           ctx.font = `700 ${size}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = el.style.color || '#fff';
           ctx.shadowColor = 'rgba(0,0,0,.8)'; ctx.shadowBlur = size / 8; ctx.fillText(el.textContent, 0, 0);
-        } else if ((el.tagName === 'IMG' && el.complete && el.naturalWidth) || (el.tagName === 'VIDEO' && el.videoWidth)) {
-          const w = px(el.style.width) * c.width, nw = el.naturalWidth || el.videoWidth, nh = el.naturalHeight || el.videoHeight, h = w * nh / nw;
-          ctx.drawImage(el, -w / 2, -h / 2, w, h);
+          w = ctx.measureText(el.textContent).width; h = size * 1.2;
+        } else if ((el.tagName === 'IMG' && el.complete && el.naturalWidth) || (el.tagName === 'VIDEO' && el.videoWidth) || el.tagName === 'DIV') {
+          const svg = el.tagName === 'DIV', nw = el.naturalWidth || el.videoWidth || el.clientWidth || 1, nh = el.naturalHeight || el.videoHeight || el.clientHeight || 1;
+          w = (alt.scale !== undefined ? alt.scale : px(el.style.width)) * c.width; h = w * nh / nw;
+          if (!svg) ctx.drawImage(el, -w / 2, -h / 2, w, h);
+          else { const im = stickerImage(el, w); if (im) ctx.drawImage(im, -w / 2, -h / 2, w, w * (im.height / im.width || 1)); h = w; }
         }
       } catch (e) { /* the picture is not ready yet */ }
       ctx.restore();
+      if (w) hits2.push({ k: el.dataset.k, i: +el.dataset.i, x, y, w, h, deg });
     });
+    if (sel2) { const hset = hits2.find(q => q.k === sel2.k && q.i === sel2.i); if (hset) {       // the chosen item gets a frame and a corner grip
+      ctx.save(); ctx.translate(hset.x, hset.y); ctx.rotate(hset.deg * Math.PI / 180); ctx.strokeStyle = '#f2c230'; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
+      ctx.strokeRect(-hset.w / 2, -hset.h / 2, hset.w, hset.h); ctx.setLineDash([]); ctx.fillStyle = '#f2c230'; ctx.fillRect(hset.w / 2 - 6, hset.h / 2 - 6, 12, 12); ctx.restore(); } }
+  }
+  let hits2 = [], sel2 = null;
+  const out2Key = () => ((line.outputs || [])[0] || {}).aspect || '';
+  function baseHeight(key) {                                       // pixel height the export uses as 100% for text sizes
+    const d = /^(\d+)x(\d+)$/.exec(key); if (d) return +d[2];
+    return { '9:16': 1920, '16:9': 1080, '1:1': 1080, '4:5': 1350 }[key] || 1080;
+  }
+  const stickerCache = new Map();
+  function stickerImage(el, w) {                                   // a sticker is SVG or emoji text in the main preview: turn it into a picture once
+    const svg = el.querySelector('svg'), emo = el.firstElementChild && !svg ? el.textContent : '';
+    const k = svg ? svg.outerHTML : emo; if (!k) return null;
+    if (stickerCache.has(k)) return stickerCache.get(k);
+    const im = new Image(); stickerCache.set(k, null);
+    if (svg) { const x = svg.cloneNode(true); x.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); x.setAttribute('width', 200); x.setAttribute('height', 200); im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(x.outerHTML); }
+    else { const cv = document.createElement('canvas'); cv.width = cv.height = 200; const g = cv.getContext('2d'); g.font = '160px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(emo, 100, 100); im.src = cv.toDataURL(); }
+    im.onload = () => stickerCache.set(k, im);
+    return stickerCache.get(k);
+  }
+  // v0.29: the second preview has its OWN layout. "Keep both previews in sync" now follows only the TIME.
+  // WHY: before, every picture, sticker and text sat at the same place in both previews and could not be moved in the second.
+  // HOW: dragging an item in preview 2 writes item.alt[<output shape>] = {x, y, scale | size, rotate}. Nothing else changes, so
+  //      the main preview is untouched. The export of that output reads the same numbers (editor.py), so what you see is what you get.
+  // HOW TO IMPROVE: let the main video itself be panned and zoomed separately in the second preview.
+  function setAlt(k, i, patch) {
+    const item = line[LIST[k]][i]; if (!item) return;
+    item.alt = item.alt || {}; item.alt[out2Key()] = Object.assign(item.alt[out2Key()] || {}, patch);
+    const o = line.outputs[0]; if (o) { o.manual = true; drawMingle(); }                 // a hand-made change: Mingle is no longer wanted
+  }
+  function currentOf(k, i) {                                       // what the second preview shows now (alt or main values)
+    const h = hits2.find(q => q.k === k && q.i === i), c = $('#eStage2'); return h ? { h, c } : null;
+  }
+  function second2Events() {
+    const c = $('#eStage2'); if (c.dataset.bound) return; c.dataset.bound = '1'; c.style.touchAction = 'none';
+    const pos = e => { const b = c.getBoundingClientRect(); return [(e.clientX - b.left) / b.width * c.width, (e.clientY - b.top) / b.height * c.height]; };
+    const hitAt = (px, py) => [...hits2].reverse().find(q => { const dx = px - q.x, dy = py - q.y, t = -q.deg * Math.PI / 180, u = dx * Math.cos(t) - dy * Math.sin(t), v = dx * Math.sin(t) + dy * Math.cos(t); return Math.abs(u) <= q.w / 2 + 6 && Math.abs(v) <= q.h / 2 + 6; });
+    c.addEventListener('pointerdown', e => {
+      const [px, py] = pos(e), h = hitAt(px, py);
+      if (!h) { sel2 = null; paintSecond(c); return; }
+      const item = line[LIST[h.k]][h.i]; if (!item || lockedItem(h.k, item)) { if (item) SF.toast('This track is locked. Click its lock to unlock it.'); return; }
+      sel2 = { k: h.k, i: h.i }; sel = { k: h.k, i: h.i };
+      e.preventDefault(); c.setPointerCapture(e.pointerId); remember();
+      const gr = Math.min(14, Math.min(h.w, h.h) / 4), grip = Math.abs(px - (h.x + h.w / 2)) < gr && Math.abs(py - (h.y + h.h / 2)) < gr;   // the grip is only the very corner, so small items can still be moved     // corner grip = resize
+      const d0 = Math.hypot(px - h.x, py - h.y) || 1, a0 = (item.alt && item.alt[out2Key()]) || {}, size0 = a0.size !== undefined ? a0.size : item.size, sc0 = h.w / c.width;
+      const gx = h.x - px, gy = h.y - py;
+      const move = ev => {
+        const [mx, my] = pos(ev);
+        if (grip) { const f = Math.hypot(mx - h.x, my - h.y) / d0;
+          setAlt(h.k, h.i, h.k === 't' ? { size: Math.round(Math.min(300, Math.max(20, size0 * f))) } : { scale: round(Math.min(3, Math.max(0.03, sc0 * f))) }); }
+        else setAlt(h.k, h.i, { x: round(Math.min(1, Math.max(0, (mx + gx) / c.width))), y: round(Math.min(1, Math.max(0, (my + gy) / c.height))) });
+        paintSecond(c);
+      };
+      const up = () => { c.removeEventListener('pointermove', move); c.removeEventListener('pointerup', up); changed(); };
+      c.addEventListener('pointermove', move); c.addEventListener('pointerup', up); paintSecond(c);
+    });
+    c.addEventListener('wheel', e => {                                // wheel over a chosen item = bigger / smaller (only here)
+      if (!sel2) return; const it = line[LIST[sel2.k]][sel2.i]; if (!it) return;
+      e.preventDefault(); const f = e.deltaY < 0 ? 1.06 : 1 / 1.06, a0 = (it.alt && it.alt[out2Key()]) || {}, h = hits2.find(q => q.k === sel2.k && q.i === sel2.i);
+      if (sel2.k === 't') setAlt('t', sel2.i, { size: Math.round(Math.min(300, Math.max(20, (a0.size !== undefined ? a0.size : it.size) * f))) });
+      else if (h) setAlt(sel2.k, sel2.i, { scale: round(Math.min(3, Math.max(0.03, h.w / c.width * f))) });
+      paintSecond(c); clearTimeout(c._w); c._w = setTimeout(changed, 300);
+    }, { passive: false });
+  }
+  // Mingle: copy the main layout into the second output, fitted to its shape (one click). Hand-made changes remove the tick.
+  function mingleNow() {
+    const o = (line.outputs || [])[0]; if (!o) return;
+    const rm = ratioOf(line.aspect), ro = +$('#eStage2').dataset.ratio || 1, key = out2Key(), g = Math.min(1, ro / rm), hm = baseHeight(line.aspect), ho = baseHeight(key);
+    edit(() => {
+      ['overlays', 'texts'].forEach(list => line[list].forEach(it => {
+        const alt = { x: round(Math.min(0.97, Math.max(0.03, 0.5 + (it.x - 0.5) * rm / ro * g))), y: round(it.y) };
+        if (list === 'overlays') alt.scale = round(Math.min(3, Math.max(0.03, it.scale * rm / ro * g)));
+        else alt.size = Math.round(Math.min(300, Math.max(20, it.size / hm * g * ho)));
+        it.alt = it.alt || {}; it.alt[key] = alt;
+      }));
+      o.mingle = true; o.manual = false;
+    });
+    SF.toast('Output 2 now has the main layout, fitted to ' + key + '. Drag or resize anything there to fine-tune it.');
+  }
+  function drawMingle() {
+    const o = (line.outputs || [])[0], box = $('#eMingleBox'); if (!box) return;
+    box.hidden = !o || !!o.manual; $('#eMingle').checked = !!(o && o.mingle && !o.manual);
   }
   // The second space follows the main preview (centre crop, like CapCut's second canvas).
   let mirroring = false;
@@ -1606,6 +1705,7 @@
     };
     loop();
   }
+  $('#eMingle').addEventListener('change', e => { if (e.target.checked) mingleNow(); else edit(() => { const o = line.outputs[0]; if (o) o.mingle = false; }); });
   $('#eOnlyOne').addEventListener('change', () => { drawOutputs(); try { localStorage.setItem('sf.onlyOne', $('#eOnlyOne').checked ? '1' : ''); } catch (e) { /* private window */ } });
   try { $('#eOnlyOne').checked = localStorage.getItem('sf.onlyOne') === '1'; } catch (e) { /* private window */ }
   // keep the second preview exactly as tall as the main one (so they line up side by side)
@@ -1710,7 +1810,8 @@
       el.style.resize = 'none';
       el.hidden = name === 'Header' ? false : !!s.closed;      // the header holds the Panels list itself, so it can never be closed
     };
-    const applyAll = () => { els.forEach(([el, n]) => apply(el, n)); fillShow(); };
+    // v0.29: after any layout change the dividers are measured again (a 'resize' tells layout.js), so panels never overlap or vanish.
+    const applyAll = () => { els.forEach(([el, n]) => apply(el, n)); fillShow(); setTimeout(() => window.dispatchEvent(new Event('resize')), 0); };
     // Forge (the assistant) changes the layout through this one door: SF.panelAction('Library', 'small').
     // WHY: it can do everything the panel icons can do, with the same saved layout, and cannot touch your project.
     SF.panelAction = (name, op) => {
@@ -1835,7 +1936,10 @@
     const lock = () => { document.body.classList.toggle('panels-locked', $('#ePanelLock').checked); els.forEach(([el, n]) => apply(el, n)); };
     try { $('#ePanelLock').checked = localStorage.getItem('sf.panels.lock') === '1'; } catch (e) { /* ignore */ }
     $('#ePanelLock').addEventListener('change', () => { try { localStorage.setItem('sf.panels.lock', $('#ePanelLock').checked ? '1' : '0'); } catch (e) { /* ignore */ } lock(); });
-    lock();
+    // v0.29: opening the editor shows the layout you last chose in "Panels..." (when nothing else is saved), not a blank one.
+    const activeName = rd('sf.layouts.active', '""');
+    if (activeName && layouts[activeName] && !Object.keys(saved).length) { saved = JSON.parse(JSON.stringify(layouts[activeName])); store(); }
+    lock(); fillShow();
     const borders = v => { document.documentElement.dataset.borders = v; };
     let bv = 'subtle'; try { bv = localStorage.getItem('sf.borders') || 'subtle'; } catch (e) { /* ignore */ }
     $('#ePanelBorder').value = bv; borders(bv);
@@ -1874,9 +1978,9 @@
     $('#ePanelShow').addEventListener('change', e => {
       const v = e.target.value; e.target.value = ''; if (!v) return;
       const [k, n] = [v[0], v.slice(2)];
-      if (k === 'd') { saved = {}; store(); applyAll(); SF.toast('Default layout restored.'); }
+      if (k === 'd') { saved = {}; store(); wr('sf.layouts.active', ''); applyAll(); SF.toast('Default layout restored.'); }
       else if (k === 'p') { saved[n] = Object.assign(saved[n] || {}, { closed: false }); store(); applyAll(); }
-      else if (k === 'l') { saved = JSON.parse(JSON.stringify(layouts[n] || {})); store(); applyAll(); SF.toast('Layout "' + n + '" applied.'); }
+      else if (k === 'l') { saved = JSON.parse(JSON.stringify(layouts[n] || {})); store(); wr('sf.layouts.active', n); applyAll(); SF.toast('Layout "' + n + '" applied.'); }
       else if (k === 'c') openBlueprint();
       fillShow();
     });
@@ -1903,7 +2007,8 @@
   function goTo(t) { t = Math.max(0, Math.min(t, toTotal())); if (showingResult) { video.currentTime = t; now = t; drawHead(); } else seek(t); }
   $('#eSeek').addEventListener('input', e => goTo(toTotal() * (+e.target.value) / 1000));
   function parseTime(text) {                         // "3:00" -> 180, "1:02:30" -> 3750, "95" -> 95, "1m30s" -> 90
-    const s = String(text).trim().toLowerCase();
+    // v0.29: words work too ("5 minutes", "1 hour 30 min", "45 sec"): turn them into the short h/m/s form first.
+    const s = String(text).trim().toLowerCase().replace(/\s*(hours?|hrs?)\b/g, 'h').replace(/\s*(minutes?|mins?)\b/g, 'm').replace(/\s*(seconds?|secs?)\b/g, 's');
     let m = /^(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$/.exec(s);
     if (m) return (+(m[1] || 0)) * 3600 + (+m[2]) * 60 + (+m[3]);
     m = /^(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+(?:\.\d+)?)s?)?$/.exec(s);
