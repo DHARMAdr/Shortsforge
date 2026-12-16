@@ -485,7 +485,13 @@ PREF_SHIM = """<script>
 (() => {
   const seed = %PREFS%, data = Object.assign({}, seed);
   let timer = 0, tok = new URLSearchParams(location.search).get('t') || '';
-  const push = () => { clearTimeout(timer); timer = setTimeout(() => { try { fetch('/api/prefs', { method: 'POST', headers: { 'X-Token': tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ set: data }) }); } catch (e) {} }, 400); };
+  const send = () => { try { fetch('/api/prefs', { method: 'POST', keepalive: true, headers: { 'X-Token': tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ set: data }) }); } catch (e) {} };
+  const push = () => { clearTimeout(timer); timer = setTimeout(send, 30); dirty = true; };
+  // v0.29.1: closing the window within the wait used to lose the last change (top bar, scroll bars...). Now the pending
+  // save is sent at once when the page is hidden or closed ("keepalive" lets it finish even while the page goes away).
+  let dirty = false;
+  const flush = () => { if (dirty) { dirty = false; clearTimeout(timer); send(); } };
+  addEventListener('pagehide', flush); addEventListener('beforeunload', flush); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
   const shim = {
     getItem: k => Object.prototype.hasOwnProperty.call(data, k) ? data[k] : null,
     setItem: (k, v) => { data[k] = String(v); push(); },
@@ -1188,6 +1194,9 @@ def make_server(state: AppState, port: int = 0, lan: bool = False) -> ThreadingH
                 return self._chat(payload)
             if route == "/api/posttext":
                 return self._post_texts(payload)
+            if route == "/api/editor_title":             # v0.29.1: the title the next editor export WILL get, shown in the Title box
+                from .. import titlegen
+                return self._json({"title": titlegen.export_title(f"{time.time()}", 1)})
             if route == "/api/clip_title":               # save a typed title at once so the card, list and file agree
                 folder = project_dir(state, str(payload.get("project", "")))
                 from .. import titlegen

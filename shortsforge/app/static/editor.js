@@ -18,7 +18,12 @@
   const EMPTY = () => ({ aspect: '9:16', fit: 'crop', resolution: 1080, fps: 30, transition: { type: 'none', seconds: 0.5 }, segments: [], outputs: [], overlays: [], texts: [], audio: [], tracks: [], music: null, range: null });
   const SEG = { speed: 1, volume: 1, filter: 'none', effect: 'none', amount: 1, brightness: 0, contrast: 1, saturation: 1, clarity: 0, zoom: 1, pan_x: 0, pan_y: 0, rotate: 0, mirror: false, reverse: false, fade_in: 0, fade_out: 0, freeze: 0, disabled: false, keyframes: [], curve: '', bg: '', mask: null };
   const CSS = { 'black and white': 'grayscale(1)', warm: 'sepia(.25) saturate(1.2)', cool: 'hue-rotate(10deg) saturate(.95)', vivid: 'saturate(1.55) contrast(1.1)',
-    cinematic: 'contrast(1.12) saturate(.92)', vintage: 'sepia(.45) contrast(.95)', faded: 'contrast(.85) saturate(.75) brightness(1.06)', sepia: 'sepia(1)', negative: 'invert(1)' };
+    cinematic: 'contrast(1.12) saturate(.92)', vintage: 'sepia(.45) contrast(.95)', faded: 'contrast(.85) saturate(.75) brightness(1.06)', sepia: 'sepia(1)', negative: 'invert(1)',
+    // v0.29.2: CSS stand-ins for the new grades (same spirit as the ffmpeg recipes in editor.py, tuned by eye)
+    'bleach bypass': 'contrast(1.25) saturate(.55)', 'teal orange': 'hue-rotate(-8deg) saturate(1.2) contrast(1.08)', cyberpunk: 'hue-rotate(22deg) saturate(1.5) contrast(1.1)',
+    'golden hour': 'sepia(.35) saturate(1.3) brightness(1.05)', noir: 'grayscale(1) contrast(1.5) brightness(.95)', moody: 'contrast(1.15) saturate(.75) brightness(.95)',
+    'winter cool': 'hue-rotate(14deg) saturate(.9) brightness(1.03)', vaporwave: 'hue-rotate(-32deg) saturate(1.6) contrast(1.05)', 'high contrast mono': 'grayscale(1) contrast(1.6)',
+    'mint haze': 'hue-rotate(-14deg) saturate(1.25) brightness(1.04)', 'retro 70s': 'sepia(.5) saturate(1.1) contrast(.95)', dusk: 'hue-rotate(18deg) saturate(1.1) brightness(.94)' };
   const BLEND_CSS = { screen: 'screen', add: 'plus-lighter', lighten: 'lighten', difference: 'difference', multiply: 'multiply', darken: 'darken', overlay: 'overlay', 'soft light': 'soft-light' };
   // Ready-made looks of our own: each is just a set of the normal settings.
   const LOOKS = { 'gaming punch': { filter: 'vivid', effect: 'zoom punch', contrast: 1.15 }, 'film night': { filter: 'cinematic', effect: 'vignette', brightness: -0.05 },
@@ -175,6 +180,7 @@
       case 'pulse': o.zoom = 1 + 0.03 * a + 0.03 * a * Math.sin(t * 8); break;
       case 'spin in': o.rotate = 360 * Math.max(0, 1 - t / 0.5); break;
       case 'glitch': o.filter = svgFx.rgb(14 * a * k); break;
+      case 'rgb split': o.filter = svgFx.rgb(8 * a * k); break;
       case 'vhs': o.filter = svgFx.rgb(5 * a * k) + ' saturate(1.2) contrast(0.95)'; break;
       case 'flash': o.filter = clip ? `brightness(${1 + Math.min(1, 0.8 * a) * 2 * Math.max(0, 1 - t * 3)})` : `brightness(${1 + 3 * Math.max(0, 1 - t / 0.35)})`; break;
       case 'edge glow': o.filter = svgFx.glow(3 * a * k); break;
@@ -324,8 +330,12 @@
         const ovKind = ['vignette', 'film grain', 'vhs'].includes(s.effect) ? s.effect : fp.overlay;
         paintVignette(ovKind, now, ['vignette', 'film grain', 'vhs'].includes(s.effect) ? s.amount : fp.amount);
         // v0.27: transition between pieces (only for the 2nd, 3rd... piece, during its first `fade()` seconds)
-        const useds = layout().filter(x => !x.s.disabled), idx = useds.findIndex(x => x.s === o.s), fd = fade();
-        const ttype = line.transition.type, tpr = (now - o.at) / (fd || 1);
+        const useds = layout().filter(x => !x.s.disabled), idx = useds.findIndex(x => x.s === o.s);
+        // v0.29.1: a Library TRANSITION clip that covers this cut decides the kind and the length here, exactly like the
+        // export does (it used to dip to black for every kind in the preview, while the export did a real slide / wipe).
+        const lib = idx > 0 ? libTransitionAt(o.at) : null;
+        const fd = lib ? Math.min(lib.sec, Math.min(lenOf(useds[idx - 1].s), o.len) * 0.45) : fade();
+        const ttype = lib ? lib.type : line.transition.type, tpr = (now - o.at) / (fd || 1);
         let tp = idx > 0 && fd > 0 && now - o.at < fd ? transitionLook(ttype, tpr) : null;
         if (tp && ttype !== 'none') {                                   // v0.28: the old piece plays underneath, so it is a real blend
           crossfadeUnder(useds[idx - 1], tpr, ttype);
@@ -702,6 +712,13 @@
         const at = others.filter(o => o.at + o.len / 2 < middle).length;
         line.segments.splice(i, 1); line.segments.splice(at, 0, item); sel = { k, i: at };
       }
+      // v0.29.1: a dropped item that lands on top of another one in the same row gets its OWN real row. Before, rows
+      // quietly stacked into hidden "lanes", so a row could look ten tracks tall while only two tracks existed.
+      if (k !== 'v' && item.track && item.track !== 'main') {
+        const T0 = trk(item.track);
+        const clash = T0 && ['t', 'o', 'a'].some(kk => line[LIST[kk]].some(x => { if (x === item || x.track !== T0.id) return false; const [p, q] = spanOf(kk, x), [a2, b2] = spanOf(k, item); return q > a2 + 0.001 && p < b2 - 0.001; }));
+        if (clash) item.track = newTrack(k === 't' ? 't' : k === 'a' ? 'a' : 'v').id;
+      }
       undo.push(before); redo = []; changed();
     };
     if (!locked) { addEventListener('pointermove', move); addEventListener('pointerup', up); }
@@ -989,12 +1006,20 @@
     SF.toast(label + ' added on its own row at the red line. Drag its edges to make it longer or shorter.');
   }
   // What the active fx clips do to the preview picture right now (the CSS stand-ins of the export filters).
+  // The Library transition clip (if any) that covers the cut at time `cutAt`. Same rule as editor.py: the clip must
+  // contain the cut, and carry only a transition (no filter or effect).
+  function libTransitionAt(cutAt) {
+    const x = line.texts.find(c => c.fx && c.fx.transition !== 'none' && c.fx.effect === 'none' && c.fx.filter === 'none' && !(trkOf('t', c) || {}).hidden
+      && c.start - 0.05 <= cutAt && cutAt <= c.end + 0.05);
+    return x ? { type: x.fx.transition, sec: Math.max(0.2, Math.min(2, x.end - x.start)) } : null;
+  }
   function fxPreview(t) {
     const out = { filter: '', zoom: 1, rotate: 0, dx: 0, dy: 0, canvas: '', canvasAmount: 1, overlay: '', amount: 1 };
     line.texts.forEach(x => {
       if (!x.fx || t < x.start || t > x.end || (trkOf('t', x) || {}).hidden) return;
       const f = x.fx, into = t - x.start;
-      if (f.transition && f.transition !== 'none') {
+      const coversCut = f.transition !== 'none' && f.effect === 'none' && f.filter === 'none' && layout().some((o, n) => n > 0 && !o.s.disabled && x.start - 0.05 <= o.at && o.at <= x.end + 0.05);
+      if (f.transition && f.transition !== 'none' && !coversCut) {        // covers a cut: the real blend in seek() does the work
         const mid = (x.start + x.end) / 2, half = Math.max((x.end - x.start) / 2, 0.05), a = Math.max(0, 1 - Math.abs(t - mid) / half);
         out.filter += f.transition === 'fadewhite' ? ` brightness(${1 + 3 * a})` : ` brightness(${1 - a})`;
       }
@@ -1425,11 +1450,17 @@
     $('#eTabs').innerHTML = ids.map(id => `<button type="button" role="tab" data-t="${id}">${id === 'whole' ? 'Export' : names[id]}</button>`).join('');
   }
   $('#eTabs').addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (b) showTab(b.dataset.t); });
+  // v0.29.1 ROOT CAUSE of "the editing sections do not come back": the tab list only jumped to a clip's first tab when a
+  // DIFFERENT clip was picked. Click clip, open Export, click the SAME clip again = nothing "changed", so Export stayed.
+  // Now any click on a clip in the timeline or the preview asks for that clip's first tab, even if it is already selected.
+  let pickTab = false;
+  document.addEventListener('pointerdown', e => { if (e.target.closest && e.target.closest('#eTracks .item, #eLayers > *')) pickTab = true; }, true);
   function inspector() {
     const box = $('#eInspector'), item = current();
     if (!item || !choices) { box.innerHTML = '<p class="hint">Click a piece, text, overlay or sound on the timeline to change it. The tab below holds the settings for the whole video.</p>'; box.dataset.for = ''; drawTabs([]); showTab('whole'); return; }
-    if (box.contains(document.activeElement) && box.dataset.for === sel.k + sel.i) return;
-    const changedClip = box.dataset.for !== sel.k + sel.i;           // a new clip was clicked: go to its first tab
+    if (box.contains(document.activeElement) && box.dataset.for === sel.k + sel.i && !(pickTab && inspTab === 'whole')) return;
+    const changedClip = box.dataset.for !== sel.k + sel.i || (pickTab && inspTab === 'whole');           // a clip was clicked (again): leave Export for its first tab
+    pickTab = false;
     box.dataset.for = sel.k + sel.i;
     box.innerHTML = panel() + (item.keyframes && item.keyframes.length ? `<p class="hint">${item.keyframes.length} keyframe(s). <button type="button" class="quiet" data-do="nokeys">Remove them</button></p>` : '');
     const made = groupInspector(box); drawTabs(made); showTab(changedClip ? (sel.k === 'a' ? (made.includes('audio') ? 'audio' : made[0]) : made[0]) : inspTab);
@@ -1680,7 +1711,7 @@
     edit(() => {
       ['overlays', 'texts'].forEach(list => line[list].forEach(it => {
         const alt = { x: round(Math.min(0.97, Math.max(0.03, 0.5 + (it.x - 0.5) * rm / ro * g))), y: round(it.y) };
-        if (list === 'overlays') alt.scale = round(Math.min(3, Math.max(0.03, it.scale * rm / ro * g)));
+        if (list === 'overlays') alt.scale = round(Math.min(0.9, Math.max(0.1, it.scale * rm / ro * Math.sqrt(g))));   // v0.29.1: gentler shrink and a floor, so small stickers stay clearly visible
         else alt.size = Math.round(Math.min(300, Math.max(20, it.size / hm * g * ho)));
         it.alt = it.alt || {}; it.alt[key] = alt;
       }));
@@ -2045,6 +2076,13 @@
   $('#eZoomOut').addEventListener('click', () => zoom(1 / 1.4));
   $('#eZoomFit').addEventListener('click', fit);
   $('#eKeysHelp').addEventListener('click', () => $('#eHelp').showModal());
+  // v0.29.1: the Title box shows the name the export WILL get, so you can edit it first. Filled when the editor opens
+  // and again after each export (the next one gets a fresh suggestion). The same text is what gets exported.
+  async function suggestTitle(force) {
+    const box = $('#eTitle'); if (!box || (box.value.trim() && !force)) return;
+    try { const r = await SF.api('/api/editor_title', {}); if (r && r.title && (force || !box.value.trim())) box.value = r.title; } catch (e) { /* offline: leave it empty; the app still names the file */ }
+  }
+  suggestTitle(false);
   $('#eNew').addEventListener('click', async () => { if (await SF.ask('Clear the whole timeline?')) edit(() => { line = EMPTY(); sel = null; extra.clear(); }); });
 
   // One render per kind at a time. Pressing Export again (button or Ctrl+E) while it is rendering does NOT start a
@@ -2064,7 +2102,7 @@
       $('#eMsg').textContent = action === 'preview' ? 'This is the real preview (small and fast). Press Export for full quality.'
         : (r.saved_to ? 'Finished. Saved to ' + r.saved_to + ' (also in the Clips tab, project "Edits").' : 'Finished. Saved in the Clips tab, project "Edits".');
     }, action === 'preview' ? 'Making a preview' : 'Exporting your video',
-    () => { rendering[action] = false; button.textContent = label; button.removeAttribute('aria-disabled'); });
+    () => { rendering[action] = false; button.textContent = label; button.removeAttribute('aria-disabled'); if (action !== 'preview') suggestTitle(true); });
   }
   $('#ePreview').addEventListener('click', () => render('preview'));
   $('#eExport').addEventListener('click', () => render('export'));

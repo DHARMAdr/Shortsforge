@@ -76,10 +76,15 @@
   // ---- measuring -----------------------------------------------------------------------------------
   const px = n => Math.round(n) + 'px';
   const visible = el => el.nodeType === 1 && !el.hidden && el.offsetParent !== null && getComputedStyle(el).position !== 'fixed';
-  function trackNeed() {                                             // height the track rows want (ruler + rows + scrollbar)
-    const heads = $('#eHeads'), tracks = $('#eTracks');
-    const h = Math.max(heads ? heads.scrollHeight : 0, tracks ? tracks.scrollHeight : 0);
-    return h + 20;                                                   // room for the horizontal scrollbar
+  function trackNeed() {                                             // height the track rows want (ruler + rows + new-row zone + scrollbar)
+    // v0.29.1 ROOT CAUSE of "phantom track space": this used scrollHeight, which is never smaller than the box that
+    // holds it. The box was as tall as the last answer, so the answer could only grow and never shrink. Now we ADD UP
+    // the real rows, so N tracks need exactly N track heights and removing a track makes it smaller again.
+    const tracks = $('#eTracks');
+    if (!tracks) return 0;
+    let h = 0;
+    for (const el of tracks.children) if (el.classList.contains('ruler') || el.classList.contains('track')) h += el.offsetHeight;
+    return h + 14;                                                   // room for the horizontal scrollbar
   }
   function freeSpace() {                                             // window height not used by the other rows
     const cs = getComputedStyle(view), gap = parseFloat(cs.rowGap) || 0;

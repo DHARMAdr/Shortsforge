@@ -1156,6 +1156,24 @@ becomes one clip (the WASTED clip's 14 s lead-up covers it).
 - TESTS: `tests/test_v029_second_preview.py`; browser checks (Playwright, not in repo): 1/5/10/20 tracks, arrows, layout restore.
 - NOT done / not tested: tooltips naming the scroll areas (Phase 7), full sweep of every tab for clipped text, the Output-panel title at tiny sizes, real PC window.
 
+**v0.29.1 (2026-12-16, timeline rows, Export title, Inspector, clipping, title bar, persistence, transitions)** - nothing removed.
+- TIMELINE ROOT CAUSE: `layout.js trackNeed()` used scrollHeight, which can never be smaller than its own box, so height only grew. Now it adds up the real rows. A dropped item that lands on another in the same row gets its OWN real row (before, hidden "lanes" made one row look ten tracks tall). End line stops at the last real row (`.endmark bottom`).
+- EXPORT TITLE: `POST /api/editor_title` gives the name the next export will get; the Title box shows it when the editor opens and after each export.
+- INSPECTOR: clicking a clip again after opening Export now returns to the clip's tabs (`pickTab`).
+- DROPDOWNS: `.times:has(select)` wraps by content (the 3-column grid squeezed Shape / Sharpness boxes).
+- TITLE BAR: the four window buttons are also in the app bar for the bordered window (`.ab-wb`).
+- SETTINGS: the prefs mirror now saves after 30 ms and flushes on page hide, so closing right after a change no longer loses it.
+- TRANSITIONS: a Library transition clip over a cut now shows the real kind in the PREVIEW too (`libTransitionAt`), matching the export (xfade). Without a cut nearby it is a dip to black/white in both.
+- MINGLE: small stickers get a floor (0.1) and gentler shrink.
+- VERIFIED (Playwright + ffmpeg): rows 34px each, +1 row per added track; every filter/effect changes the exported frames and the preview; transitions differ at a real cut; alt kept by duplicate, copy/paste, split.
+- NOT DONE: Concat repo reuse and new Library items (repo not available to me); drag-drop of media files from outside; full-suite on a real Windows PC.
+
+**v0.29.2 (2026-12-16, Library grown from the Concat reference)** - nothing removed.
+- REFERENCE: github.com/DHARMAdr/Capcutclone-concat (Rust + Slint app by Jareer Abdullah, licence AGPL-3.0-or-later). Because AGPL is copyleft, NO code, shaders or numbers were copied into ShortsForge. Only the idea (what kinds of looks exist) was used; every recipe was written fresh with plain ffmpeg / CSS steps. Its only skill (`run-concat`) is about building that Rust app, so it was not installed here.
+- NEW FILTERS (12, `editor.py FILTERS` + CSS in `editor.js`): bleach bypass, teal orange, cyberpunk, golden hour, noir, moody, winter cool, vaporwave, high contrast mono, mint haze, retro 70s, dusk. NEW EFFECT: rgb split. Each one was shown in the preview and checked in an exported frame; `tests/test_v029_second_preview.py::NewLibraryItems` checks ffmpeg accepts every chain.
+- NOT ADDED on purpose: Concat's GPU-shader effects (kaleidoscope, swirl, halftone, light leaks ...). They need a shader engine; faking them would break the "no fake previews" rule.
+- MOCK: `docs/ui-mock/index.html` (layout only, proves nothing about video processing).
+
 *(Add a new line here every time something changes.)*
 
 ---

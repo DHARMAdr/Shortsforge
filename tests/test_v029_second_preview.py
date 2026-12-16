@@ -75,3 +75,46 @@ class RenderAlt(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class V0291Static(unittest.TestCase):
+    """v0.29.1 guards: root-cause fixes stay in the page files (browser checks were run by hand with Playwright)."""
+    root = Path(__file__).resolve().parent.parent / "shortsforge" / "app" / "static"
+
+    def test_track_need_adds_real_rows(self):
+        js = (self.root / "layout.js").read_text(encoding="utf-8")
+        self.assertIn("h += el.offsetHeight", js)
+
+    def test_clashing_drop_gets_own_row(self):
+        self.assertIn("gets its OWN real row", (self.root / "editor.js").read_text(encoding="utf-8"))
+
+    def test_inspector_pick_tab_and_title(self):
+        js = (self.root / "editor.js").read_text(encoding="utf-8")
+        self.assertIn("pickTab", js)
+        self.assertIn("/api/editor_title", js)
+
+    def test_title_route_exists(self):
+        self.assertIn("/api/editor_title", (self.root.parent / "server.py").read_text(encoding="utf-8"))
+
+    def test_bordered_title_buttons(self):
+        self.assertIn("ab-wb", (self.root / "index.html").read_text(encoding="utf-8"))
+
+
+@unittest.skipUnless(subprocess.run(["which", "ffmpeg"], capture_output=True).returncode == 0, "needs ffmpeg")
+class NewLibraryItems(unittest.TestCase):
+    """v0.29.2: every grade in FILTERS must be a filter chain ffmpeg really accepts, and have a CSS stand-in in the preview."""
+
+    def test_every_filter_runs_in_ffmpeg(self):
+        for name, chain in editor.FILTERS.items():
+            if not chain:
+                continue
+            r = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=5:duration=0.4",
+                                "-vf", chain, "-f", "null", "-"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, f"{name}: {r.stderr[:200]}")
+
+    def test_preview_knows_every_filter(self):
+        js = (Path(__file__).resolve().parent.parent / "shortsforge" / "app" / "static" / "editor.js").read_text(encoding="utf-8")
+        for name in editor.FILTERS:
+            if name != "none":
+                self.assertTrue(f"'{name}'" in js or f"{name}:" in js, f"no preview look for {name}")
+        self.assertIn("rgb split", editor.EFFECTS)

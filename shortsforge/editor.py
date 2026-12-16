@@ -64,10 +64,24 @@ FILTERS = {
     "faded": "eq=contrast=0.85:saturation=0.75:brightness=0.04",
     "sepia": "colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131",
     "negative": "negate",
+    # v0.29.2: more grades. WHY: the Library had only 9 filters. These are OUR OWN recipes (standard colour-balance / eq
+    # steps). The Concat reference app is AGPL-3.0, so only its ideas (names, categories) were used, never its code or numbers.
+    "bleach bypass": "eq=contrast=1.25:saturation=0.55",
+    "teal orange": "colorbalance=bs=0.30:bm=0.25:rs=-0.10:rh=0.30:rm=0.15,eq=saturation=1.2:contrast=1.08",
+    "cyberpunk": "curves=r='0/0 0.5/0.6 1/1':g='0/0 0.5/0.44 1/1':b='0/0.08 0.5/0.62 1/1',eq=saturation=1.4:contrast=1.08",
+    "golden hour": "curves=r='0/0 0.5/0.62 1/1':g='0/0 0.5/0.52 1/1':b='0/0 0.5/0.38 1/1',eq=brightness=0.03:saturation=1.2",
+    "noir": "hue=s=0,eq=contrast=1.5:brightness=-0.05",
+    "moody": "eq=contrast=1.15:saturation=0.75:brightness=-0.05,colorbalance=bs=0.08",
+    "winter cool": "colorbalance=bs=0.18:bm=0.10:rs=-0.10,eq=saturation=0.9:brightness=0.02",
+    "vaporwave": "curves=r='0/0.05 0.5/0.62 1/1':g='0/0 0.5/0.42 1/1':b='0/0.10 0.5/0.66 1/1',eq=saturation=1.4:contrast=1.05",
+    "high contrast mono": "hue=s=0,eq=contrast=1.6",
+    "mint haze": "curves=r='0/0 0.5/0.44 1/1':g='0/0.04 0.5/0.62 1/1':b='0/0 0.5/0.54 1/1',eq=saturation=1.15:brightness=0.03",
+    "retro 70s": "colorbalance=rs=0.20:rm=0.10:bs=-0.15,eq=saturation=0.9:contrast=0.95",
+    "dusk": "colorbalance=rs=0.10:bs=0.14:bh=0.06,eq=brightness=-0.06:saturation=1.1",
 }
 EFFECTS = ("none", "shake", "zoom in", "zoom out", "zoom punch", "glitch", "vhs", "vignette",
            "blur", "sharpen", "flash", "pixelate", "film grain", "mirror split", "edge glow",
-           "pulse", "spin in")
+           "pulse", "spin in", "rgb split")
 TRANSITIONS = ("none", "fade", "dissolve", "fadeblack", "fadewhite", "slideleft", "slideright",
                "slideup", "wipeleft", "circleopen", "pixelize", "zoomin")
 TEXT_STYLES = ("outline", "box", "plain")
@@ -250,6 +264,8 @@ def fx_chain(fx: dict, start: float, end: float, width: int, height: int, uid: s
     elif e == "pulse":
         steps.append(f"scale=w='2*trunc({width}*({1 + 0.03 * a:.3f}+{0.03 * a:.3f}*sin(t*8))/2)':h='2*trunc({height}*({1 + 0.03 * a:.3f}+{0.03 * a:.3f}*sin(t*8))/2)':eval=frame,"
                      f"crop={width}:{height}:(iw-{width})/2:(ih-{height})/2")
+    elif e == "rgb split":                       # v0.29.2: red and blue channels slide apart (own recipe)
+        steps.append(f"rgbashift=rh={round(8 * a)}:bh={-round(8 * a)}:rv={round(3 * a)}:bv={-round(3 * a)}")
     elif e == "spin in":
         steps.append(f"rotate='6.2832*max(0,1-{T}/0.5)':c=black")
     return "effect", ",".join(steps)

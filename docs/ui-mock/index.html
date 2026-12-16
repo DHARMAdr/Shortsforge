@@ -1,0 +1,42 @@
+<!doctype html>
+<!-- ShortsForge UI MOCK. WHY: try layout ideas without touching the real editor. HOW: plain HTML/CSS/JS, no video engine,
+     so nothing here proves real effects or export work. HOW TO IMPROVE: copy a layout idea that feels good into the real app. -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ShortsForge UI mock</title>
+<style>
+:root{--bg:#14161b;--panel:#1d2027;--ink:#e8eaf0;--muted:#8b93a3;--rule:#2d323c;--acc:#6ea8ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px system-ui,sans-serif;height:100vh;display:flex;flex-direction:column}
+#bar{display:flex;align-items:center;gap:8px;padding:0 10px;height:34px;background:var(--panel);border-bottom:1px solid var(--rule)}#bar b{flex:1}
+#bar button{width:34px;height:26px;border:0;background:none;color:var(--muted);border-radius:6px;cursor:pointer}#bar button:hover{background:var(--rule);color:var(--ink)}
+#ws{flex:1;overflow:auto;display:flex;flex-direction:column;min-height:0}
+#top{display:flex;height:var(--toph,300px);min-height:160px}
+.pane{background:var(--panel);border:1px solid var(--rule);margin:4px;border-radius:8px;overflow:auto;padding:8px;min-width:0}
+#stage{flex:1;display:grid;place-items:center;color:var(--muted)}#side{width:var(--sidew,300px)}
+.div{width:6px;cursor:col-resize}.hdiv{height:6px;cursor:row-resize}
+select,input{height:30px;padding:0 24px 0 8px;background:var(--bg);color:var(--ink);border:1px solid var(--rule);border-radius:6px;max-width:100%;min-width:0;text-overflow:ellipsis}
+label{display:block;margin:6px 0 2px;color:var(--muted)}
+#tl{margin:4px;background:var(--panel);border:1px solid var(--rule);border-radius:8px;overflow-x:scroll;overflow-y:hidden}
+.ruler{height:22px;border-bottom:1px solid var(--rule);color:var(--muted);padding-left:6px}
+.track{height:34px;position:relative;border-bottom:1px solid var(--rule)}
+.clip{position:absolute;top:4px;height:26px;border-radius:5px;background:var(--acc);color:#001;padding:4px 6px;cursor:grab;user-select:none;white-space:nowrap}
+#grow{height:34px;border:1px dashed var(--rule);margin:4px;color:var(--muted);display:grid;place-items:center}
+#tracks{width:1600px}dialog{background:var(--panel);color:var(--ink);border:1px solid var(--rule);border-radius:10px}
+</style></head><body>
+<div id="bar"><b>ShortsForge (mock)</b><button id="cfg" title="Settings">⚙</button><button title="Minimize">–</button><button title="Frame">▢</button><button title="Close">✕</button></div>
+<div id="ws"><div id="top"><div class="pane" id="stage">Preview (mock)</div><div class="div" id="d1"></div>
+<div class="pane" id="side"><label>Aspect</label><select><option>9:16 vertical (Shorts)</option><option>16:9</option></select><label>Fit</label><select><option>Fill the frame (crop)</option><option>Fit inside (bars)</option></select><label>Title</label><input value="Brave Fox Rally" style="width:100%"></div></div>
+<div class="hdiv" id="d2"></div>
+<div id="tl"><div id="tracks"><div class="ruler">0s … 60s</div><div id="rows"></div><div id="grow">Drop here to make a new track</div></div></div></div>
+<div style="padding:4px 10px"><button id="add">+ Track</button> <button id="del">− Track</button></div>
+<dialog id="dlg"><h3>Settings</h3><label>Spacing</label><select><option>Spacious</option><option>Compact</option></select><br><button onclick="dlg.close()">Close</button></dialog>
+<script>
+const rows=document.getElementById('rows'),grow=document.getElementById('grow');
+function addTrack(withClip){const t=document.createElement('div');t.className='track';if(withClip){const c=document.createElement('div');c.className='clip';c.textContent='Clip';c.style.left=Math.random()*600+'px';c.style.width='160px';t.append(c)}rows.append(t)}
+// Height = real rows only (each 34px), the page (#ws) scrolls when it gets tall - same rule as the real editor.
+document.getElementById('add').onclick=()=>addTrack(true);document.getElementById('del').onclick=()=>rows.lastElementChild&&rows.lastElementChild.remove();
+addTrack(true);addTrack(true);
+document.addEventListener('pointerdown',e=>{const c=e.target.closest('.clip');if(!c)return;const sx=e.clientX,sl=c.offsetLeft;
+ const mv=m=>{c.style.left=Math.max(0,sl+m.clientX-sx)+'px';const g=grow.getBoundingClientRect(),y=m.clientY;if(y>g.top&&y<g.bottom){c.dataset.grow=1}else delete c.dataset.grow};
+ const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up);if(c.dataset.grow){delete c.dataset.grow;const t=document.createElement('div');t.className='track';t.append(c);rows.append(t)}};addEventListener('pointermove',mv);addEventListener('pointerup',up)});
+function split(id,prop,min){const d=document.getElementById(id);d.onpointerdown=e=>{const mv=m=>{if(prop=='sidew')document.getElementById('side').style.width=Math.max(min,innerWidth-m.clientX-20)+'px';else document.getElementById('top').style.height=Math.max(min,m.clientY-40)+'px'};const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up)};addEventListener('pointermove',mv);addEventListener('pointerup',up)}}
+split('d1','sidew',200);split('d2','toph',160);document.getElementById('cfg').onclick=()=>dlg.showModal();
+</script></body></html>

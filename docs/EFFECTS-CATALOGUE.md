@@ -30,6 +30,7 @@ How to read the columns: **Params** = what you can change (v0.28: **Strength**, 
 | edge glow | sparkles | strength | bright edges | piece, effect clip | **edge detect + blur + screen** (SVG, v0.28; close, not identical) | edgedetect + blend | high |
 | pulse | sparkles | strength | gentle 3-6% beat | piece, effect clip | CSS scale (matches export) | scale expression | low |
 | spin in | sparkles | none | one full turn-in over 0.5 s | piece, effect clip | CSS full turn over 0.5 s (matches export) | rotate expression | medium |
+| rgb split | sparkles | strength | red and blue channels slide apart (v0.29.2) | piece, effect clip | SVG red/blue shift (matches export) | rgbashift | low |
 
 ## Transitions (between two pieces on the main row)
 
@@ -60,3 +61,6 @@ type. Works on: the main row, from the second piece on. Cost: low-medium (the ov
 - Copy the old piece's effects and keyframes into the cross-fade.
 - Strength saved as a keyframe over time.
 - Effects on still images and on audio.
+
+## v0.29.2 filters (colour grades, own recipes)
+bleach bypass, teal orange, cyberpunk, golden hour, noir, moody, winter cool, vaporwave, high contrast mono, mint haze, retro 70s, dusk. Export: an ffmpeg chain in `editor.py FILTERS`; preview: a CSS stand-in in `editor.js CSS`.
