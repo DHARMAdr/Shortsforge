@@ -16,7 +16,7 @@
   const SF = window.SF, $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)], esc = SF.esc;
   const video = $('#eVideo'), layers = $('#eLayers'), tracks = $('#eTracks'), scroller = $('#eScroll');
   const EMPTY = () => ({ aspect: '9:16', fit: 'crop', resolution: 1080, fps: 30, transition: { type: 'none', seconds: 0.5 }, segments: [], outputs: [], overlays: [], texts: [], audio: [], tracks: [], music: null, range: null });
-  const SEG = { speed: 1, volume: 1, filter: 'none', effect: 'none', amount: 1, brightness: 0, contrast: 1, saturation: 1, clarity: 0, zoom: 1, pan_x: 0, pan_y: 0, rotate: 0, mirror: false, reverse: false, fade_in: 0, fade_out: 0, freeze: 0, disabled: false, keyframes: [], curve: '', bg: '', mask: null };
+  const SEG = { speed: 1, volume: 1, filter: 'none', effect: 'none', amount: 1, brightness: 0, contrast: 1, saturation: 1, clarity: 0, zoom: 1, pan_x: 0, pan_y: 0, rotate: 0, mirror: false, flip_v: false, reverse: false, fade_in: 0, fade_out: 0, freeze: 0, disabled: false, keyframes: [], curve: '', bg: '', mask: null };
   const CSS = { 'black and white': 'grayscale(1)', warm: 'sepia(.25) saturate(1.2)', cool: 'hue-rotate(10deg) saturate(.95)', vivid: 'saturate(1.55) contrast(1.1)',
     cinematic: 'contrast(1.12) saturate(.92)', vintage: 'sepia(.45) contrast(.95)', faded: 'contrast(.85) saturate(.75) brightness(1.06)', sepia: 'sepia(1)', negative: 'invert(1)',
     // v0.29.2: CSS stand-ins for the new grades (same spirit as the ffmpeg recipes in editor.py, tuned by eye)
@@ -124,6 +124,7 @@
   }
   const spanOf = (k, x) => [x.start, k === 'a' && x.end >= END ? Math.max(total(), x.start + 1) : x.end];
   function rowFree(T, a, b) {                  // true when nothing on this row overlaps a..b
+    if (T.id === 'main' && a < mainLength() - 0.001) return false;        // the video pieces of the main row are in the way
     return ['t', 'o', 'a'].every(k => line[LIST[k]].every(x => { if (x.track !== T.id) return true; const [p, q] = spanOf(k, x); return q <= a + 0.001 || p >= b - 0.001; }));
   }
   // The row a NEW item goes to (v0.20):
@@ -133,7 +134,7 @@
   function dest(k, at = now, len = 3) {
     const want = k === 'o' ? 'v' : k, b = at + len;
     const T = trk(activeTrack);
-    if (T && T.id !== 'main' && !T.locked && ['', want].includes(rowKind(T)) && rowFree(T, at, b)) return T.id;
+    if (T && !T.locked && (T.id === 'main' || ['', want].includes(rowKind(T))) && rowFree(T, at, b)) return T.id;     // v0.30: the chosen row may be the main row when the spot is free
     const same = line.tracks.find(t => t.id !== 'main' && !t.locked && (rowKind(t) === want || (rowKind(t) === '' && t.kind === want)) && rowFree(t, at, b));
     if (same) return same.id;
     return newTrack(want === 'v' ? 'v' : want).id;
@@ -147,7 +148,7 @@
     saveTimer = setTimeout(() => SF.api('/api/editor', { action: 'save', timeline: line }).then(() => { if (sv) sv.textContent = 'All changes saved'; }).catch(() => { if (sv) sv.textContent = 'Could not save'; }), 600);
     if (showingResult) { showingResult = false; video.dataset.path = ''; }
     if (sel && !current()) sel = null;
-    now = Math.min(now, mainLength());
+    now = Math.min(now, resultEnd());
     draw(); seek(now);
   }
   function step(from, to) {
@@ -226,6 +227,10 @@
       case 'fade': case 'dissolve': r.opacity = String(q); break;
       case 'fadeblack': r.filter = `brightness(${q})`; break;
       case 'fadewhite': r.filter = `brightness(${1 + 3 * (1 - q)})`; break;
+      case 'light leak': {                                    // v0.29.2: cross-dissolve plus a warm burn that peaks mid-way (the export also sweeps it across)
+        const burn = (1 - Math.abs(q * 2 - 1)) * 0.8 * 0.6 + 0.12 * Math.exp(-Math.pow(0.5 - q, 2) * 12);
+        r.opacity = String(q); r.filter = `brightness(${1 + 2.2 * burn}) sepia(${Math.min(1, burn * 1.4)}) saturate(${1 + burn})`; break;
+      }
       case 'slideleft': r.transform = `translateX(${(1 - q) * 100}%)`; break;
       case 'slideright': r.transform = `translateX(${-(1 - q) * 100}%)`; break;
       case 'slideup': r.transform = `translateY(${(1 - q) * 100}%)`; break;
@@ -310,10 +315,11 @@
   // player extras: speed of the whole preview, volume / mute (applied on top of each clip's own volume)
   let speed = 1, vol = 1, muted = false;
   function seek(t) {
-    now = Math.max(0, Math.min(t, mainLength()));
+    now = Math.max(0, Math.min(t, resultEnd()));
     if (!showingResult) {
-      const o = activeAt(now);
-      if (!o) { hideUnder(); video.removeAttribute('src'); video.load(); video.dataset.path = ''; paintCanvasFx(''); video.style.clipPath = ''; transFx = { opacity: '' }; }
+      const o = activeAt(now), past = !!o && now > mainLength() + 0.001;      // past the end of the main video: black, pictures and sounds go on
+      if (past) { video.pause(); transFx = { opacity: '0' }; hideUnder(); paintCanvasFx(''); video.style.clipPath = ''; }
+      else if (!o) { hideUnder(); video.removeAttribute('src'); video.load(); video.dataset.path = ''; paintCanvasFx(''); video.style.clipPath = ''; transFx = { opacity: '' }; }
       else {
         const s = o.s, into = Math.min(o.len, Math.max(0, now - o.at));
         const rate = s.curve ? (s.end - s.start) / o.len : s.speed;        // curve: average speed
@@ -326,7 +332,7 @@
         const fx = effectLook(s.effect, into, o.len, s.amount, false);                         // v0.24: every effect now shows in the preview, not only after export
         const fp = fxPreview(now);                                     // v0.25: Library clips on their own rows
         video.style.filter = `${CSS[s.filter] || ''} brightness(${1 + s.brightness}) contrast(${s.contrast}) saturate(${s.saturation}) ${fx.filter} ${fp.filter}`;
-        video.style.transform = `scale(${(s.mirror ? -1 : 1) * k.zoom * fx.zoom * fp.zoom}, ${k.zoom * fx.zoom * fp.zoom}) rotate(${s.rotate + fx.rotate + fp.rotate}deg) translate(${fx.dx + fp.dx}px, ${fx.dy + fp.dy}px)`;
+        video.style.transform = `scale(${(s.mirror ? -1 : 1) * k.zoom * fx.zoom * fp.zoom}, ${(s.flip_v ? -1 : 1) * k.zoom * fx.zoom * fp.zoom}) rotate(${s.rotate + fx.rotate + fp.rotate}deg) translate(${fx.dx + fp.dx}px, ${fx.dy + fp.dy}px)`;
         const ovKind = ['vignette', 'film grain', 'vhs'].includes(s.effect) ? s.effect : fp.overlay;
         paintVignette(ovKind, now, ['vignette', 'film grain', 'vhs'].includes(s.effect) ? s.amount : fp.amount);
         // v0.27: transition between pieces (only for the 2nd, 3rd... piece, during its first `fade()` seconds)
@@ -369,15 +375,15 @@
     if (!playing) return;
     now += (time - last) / 1000 * (showingResult ? 1 : speed); last = time;
     if (showingResult) now = video.currentTime;
-    const end = showingResult ? (video.duration || 0) : mainLength();
+    const end = showingResult ? (video.duration || 0) : resultEnd();
     if (now >= end - 0.01) { now = end; play(false); } else if (!showingResult) seek(now); else drawHead();
     if (playing) requestAnimationFrame(tick);
   }
   function play(on = !playing) {
-    playing = on && (mainLength() > 0 || showingResult);
+    playing = on && (resultEnd() > 0 || showingResult);
     $('#ePlay').innerHTML = SF.icons.svg(playing ? 'pause' : 'play'); $('#ePlay').setAttribute('aria-label', playing ? 'Pause' : 'Play');
     if (playing) {
-      if (now >= mainLength() - 0.05) now = 0;
+      if (now >= resultEnd() - 0.05) now = 0;
       last = performance.now(); requestAnimationFrame(tick);
       if (showingResult) { video.playbackRate = speed; video.volume = vol; video.muted = muted; video.play().catch(() => {}); }
     } else { video.pause(); video2.pause(); media.forEach(el => el.pause && el.pause()); }
@@ -401,13 +407,13 @@
           const m = document.createElement(o.kind === 'image' ? 'img' : 'video'); m.src = (o.kind === 'image' && o.remove_bg) ? '/api/cutout?path=' + encodeURIComponent(o.source) + '&t=' + encodeURIComponent(SF.token) : fileUrl(o.source); if (o.kind === 'video') m.playsInline = true; return m;
         });
         const k = valueAt(o, now - o.start, { x: o.x, y: o.y, scale: o.scale });
-        Object.assign(el.style, { left: k.x * 100 + '%', top: k.y * 100 + '%', width: k.scale * 100 + '%', opacity: o.opacity, mixBlendMode: BLEND_CSS[o.blend] || 'normal', transform: `translate(-50%,-50%) rotate(${o.rotate}deg) scaleX(${o.mirror ? -1 : 1})`,
+        Object.assign(el.style, { left: k.x * 100 + '%', top: k.y * 100 + '%', width: k.scale * 100 + '%', opacity: o.opacity, mixBlendMode: BLEND_CSS[o.blend] || 'normal', transform: `translate(-50%,-50%) rotate(${o.rotate}deg) scale(${o.mirror ? -1 : 1}, ${o.flip_v ? -1 : 1})`,
           filter: `brightness(${1 + (o.brightness || 0)}) contrast(${o.contrast === undefined ? 1 : o.contrast}) saturate(${o.saturation === undefined ? 1 : o.saturation})`,
           zIndex: String(10 + Math.round((T.layer || 0) * 10)) });                 // the track's layer decides who covers whom
         if (o.kind === 'video') {
           const want = o.src_start + now - o.start;
           if (Math.abs(el.currentTime - want) > 0.3) el.currentTime = want;
-          el.muted = !o.volume || muted || !!T.muted; el.volume = Math.min(1, o.volume * (T.volume === undefined ? 1 : T.volume)) * vol;
+          el.muted = !o.volume || muted || !!T.muted; el.volume = Math.min(1, Math.max(0, (o.volume || 0) * (T.volume === undefined ? 1 : T.volume))) * vol;
           if (playing) el.play().catch(() => {}); else el.pause();
         }
         el.dataset.k = 'o'; el.dataset.i = i; shown.push(el);
@@ -421,6 +427,7 @@
         el.dataset.k = 't'; el.dataset.i = i; shown.push(el);
       });
     }
+    syncInspector();                                           // v0.30: the Properties numbers follow what happens on the picture
     shown.forEach(el => el.classList.toggle('sel', !!sel && sel.k === el.dataset.k && sel.i === +el.dataset.i));
     [...layers.children].forEach(el => { if (!shown.includes(el)) { el.pause && el.pause(); el.remove(); } });
     shown.forEach(el => { if (el.parentNode !== layers) layers.appendChild(el); });
@@ -439,6 +446,7 @@
   layers.addEventListener('pointerdown', e => {
     const el = e.target.closest('[data-k]'); if (!el) return;
     if (el.contentEditable === 'true') return;                       // typing inside the text: do not drag it
+    leaveFields();
     sel = { k: el.dataset.k, i: +el.dataset.i }; draw();
     const item = current(), box = layers.getBoundingClientRect();
     if (item && lockedItem(sel.k, item)) return SF.toast('This track is locked. Click its lock to unlock it.');
@@ -458,6 +466,10 @@
 
   // ---- timeline ------------------------------------------------------------------------------
   // A sound with end 600 means "until the video ends", so it does not make the timeline longer.
+  // v0.30: how long the RESULT is. The preview used to stop at the end of the main video, so a picture or sound placed
+  // after it could never be played or reached. This follows the export: the end marker if you moved it, else the
+  // visible content (when the main row is hidden), else the longest thing on the timeline.
+  const resultEnd = () => line.end_at > 0 ? line.end_at : (contentEnd() ?? total());
   const total = () => Math.max(mainLength(), ...['o', 't', 'a'].flatMap(k => line[LIST[k]].map(x => x.end < END ? x.end : x.start + 1)), 0);
   function strip(path, kind) {              // null until it has arrived, then draw again
     const key = kind + path;
@@ -492,13 +504,13 @@
   }
   // Everything that sits on one track (texts, overlays and sounds mixed). Items that overlap in time get their
   // own sub-row, so none of them hides another.
-  function laneItems(T) {
+  function laneItems(T, seedEnd) {
     const list = [];
     for (const k of ['t', 'o', 'a']) line[LIST[k]].forEach((item, i) => { if (item.track === T.id) list.push({ k, i, item }); });
     list.sort((p, q) => p.item.start - q.item.start);
     const until = x => x.k === 'a' ? Math.min(x.item.end, Math.max(total(), x.item.start + 1)) : x.item.end;
     const label = x => x.k === 't' ? (x.item.fx ? x.item.fx.label : x.item.text) : x.k === 'o' ? (x.item.kind === 'sticker' ? x.item.source : name(x.item.source)) : name(x.item.path);
-    const ends = [];
+    const ends = seedEnd > 0 ? [seedEnd] : [];       // the main row: its video pieces already fill line 0 up to seedEnd
     const html = list.map(x => {
       let row = ends.findIndex(end => end <= x.item.start + 0.001);
       if (row < 0) row = ends.length;
@@ -537,7 +549,10 @@
     const rows = [], heads = [];
     line.tracks.forEach(T => {
       let html, n = 1;
-      if (T.id === 'main') html = layout().map((o, i) => bar('v', i, o.at, o.at + o.len, (o.s.freeze ? '❄ ' : '') + name(o.s.source), o.s.disabled ? ' off' : '')).join('');
+      if (T.id === 'main') {                     // v0.30: the main row takes pictures, texts and sounds too (after the video, or on a line below it)
+        const r = laneItems(T, mainLength());
+        html = layout().map((o, i) => bar('v', i, o.at, o.at + o.len, (o.s.freeze ? '❄ ' : '') + name(o.s.source), o.s.disabled ? ' off' : '')).join('') + r.html; n = Math.max(1, r.rows);
+      }
       else { const r = laneItems(T); html = r.html; n = r.rows; }
       const h = Math.max(1, n) * 30 + 4;
       rows.push(`<div class="track k-${kindOf(T)}${T.locked ? ' locked' : ''}${T.hidden ? ' hid' : ''}" data-tr="${esc(T.id)}" style="height:${h}px">${html}</div>`);
@@ -548,18 +563,31 @@
     // make the result longer (empty space is added) or shorter. line.end_at = 0 means "automatic" (follow the content).
     const cEnd = contentEnd(), autoEnd = cEnd === null ? total() : cEnd, endAt = line.end_at > 0 ? line.end_at : autoEnd;
     const endMark = endAt > 0 ? `<div class="endmark${line.end_at > 0 ? ' manual' : ''}" style="left:${endAt * pps}px"><b class="endarrow" title="Drag left or right to shorten or lengthen the result. Double-click to follow the clips again."></b></div>` : '';
-    tracks.innerHTML = `<div class="ruler"><em class="rlabel">Timeline</em>${ruler}</div>${mark}${endMark}` + rows.join('') + zone + '<div class="playhead"></div>';
-    $('#eHeads').innerHTML = '<div class="thspace"></div>' + heads.join('') + '<div class="thead newzone" style="height:34px" aria-hidden="true"></div>';
+    tracks.innerHTML = `<div class="ruler">${ruler}</div>${mark}${endMark}` + rows.join('') + zone + '<div class="playhead"></div>';
+    $('#eHeads').innerHTML = '<div class="thspace" title="Timeline: the time scale to the right shows seconds and minutes. It stays in view while you scroll down."><b>Timeline</b></div>' + heads.join('') + '<div class="thead newzone" style="height:34px" aria-hidden="true"></div>';
     { const set = (id, t) => { const el = $(id); if (el) el.textContent = t; };
       set('#eMInfo', `${line.aspect} · ${line.resolution || 1080}p · ${line.fps || 30} fps`); }
-    $('#eTotal').textContent = line.segments.length ? `${round(mainLength())} s` : 'The timeline is empty. Add a video.';
+    $('#eTotal').textContent = line.segments.length ? `${round(resultEnd())} s` : 'The timeline is empty. Add a video.';
     $('#eAspect').value = line.aspect; $('#eFit').value = line.fit; $('#eBar').value = line.bar_color || 'black'; $('#eBarBox').hidden = line.fit !== 'bars'; $('#eTrans').value = line.transition.type; $('#eTransSec').value = line.transition.seconds;
     $('#eRes').value = line.resolution; $('#eFps').value = line.fps;
     $('#eMusicName').textContent = line.music ? name(line.music.path) : 'No music';
     $('#eMusicVol').value = line.music ? line.music.volume : 0.35;
     stageShape();
-    inspector(); drawHead(); drawLayers(); drawOutputs(); paintZoom();
+    inspector(); drawHead(); drawLayers(); drawOutputs(); paintZoom(); freezeRuler();
   }
+  // v0.30: FROZEN time scale (like Excel's "freeze panes"). The workspace scrolls up and down, the track box is tall, so a
+  // normal sticky row would not stay. Instead the scale (and the "Timeline" corner box) is moved down by exactly how far
+  // the top of the track box has scrolled out of view. It never leaves the track box. HOW TO IMPROVE: use CSS
+  // `position: sticky` once the tracks scroll inside their own box instead of the whole workspace.
+  function freezeRuler() {
+    const ws = document.getElementById('view-editor'), wrap = document.getElementById('eTlWrap'); if (!ws || !wrap) return;
+    const off = Math.max(0, Math.min(ws.getBoundingClientRect().top - wrap.getBoundingClientRect().top, wrap.offsetHeight - 70));
+    const ru = tracks.querySelector('.ruler'), th = document.querySelector('#eHeads .thspace');
+    if (ru) ru.style.transform = off ? `translateY(${off}px)` : '';
+    if (th) th.style.transform = off ? `translateY(${off}px)` : '';
+  }
+  { const ws = document.getElementById('view-editor'); if (ws) ws.addEventListener('scroll', freezeRuler, { passive: true }); addEventListener('resize', freezeRuler); }
+
   // The preview frame follows the chosen output shape. Before, only names like "9:16" were understood, so
   // "original" and typed sizes such as 1280x720 silently kept the tall phone frame.
   // "original" = the shape of the video in the timeline (read from the loaded video, 16:9 until it is known).
@@ -584,7 +612,7 @@
   function drawHead() {
     const head = tracks.querySelector('.playhead');
     if (head) head.style.left = now * pps + 'px';
-    const total = showingResult ? video.duration || 0 : mainLength();
+    const total = showingResult ? video.duration || 0 : resultEnd();
     $('#eTime').textContent = SF.tc(now) + ' / ' + SF.tc(total);
     if (document.activeElement !== $('#eSeek')) $('#eSeek').value = total ? Math.round(1000 * now / total) : 0;
     if (frameMode) {                                   // frame by frame: show which frame this is
@@ -640,7 +668,7 @@
       const under = document.elementFromPoint(ev.clientX, ev.clientY), row = under && under.closest ? under.closest('.track') : null;
       el.style.pointerEvents = '';
       const T = row && trk(row.dataset.tr);
-      target = row && row.dataset.tr === '__new__' && !edge && !locked ? row : (row && T && !T.locked && !edge && (k === 'v' || T.id !== 'main') ? row : null);
+      target = row && row.dataset.tr === '__new__' && !edge && !locked ? row : (row && T && !T.locked && !edge ? row : null);
       $$('.track').forEach(r => r.classList.toggle('drop', r === target));
       if (target && (k !== 'v' ? target.dataset.tr !== item.track : target.dataset.tr !== 'main')) {
         if (!ghost) { ghost = document.createElement('div'); ghost.className = 'ghost'; }
@@ -712,13 +740,8 @@
         const at = others.filter(o => o.at + o.len / 2 < middle).length;
         line.segments.splice(i, 1); line.segments.splice(at, 0, item); sel = { k, i: at };
       }
-      // v0.29.1: a dropped item that lands on top of another one in the same row gets its OWN real row. Before, rows
-      // quietly stacked into hidden "lanes", so a row could look ten tracks tall while only two tracks existed.
-      if (k !== 'v' && item.track && item.track !== 'main') {
-        const T0 = trk(item.track);
-        const clash = T0 && ['t', 'o', 'a'].some(kk => line[LIST[kk]].some(x => { if (x === item || x.track !== T0.id) return false; const [p, q] = spanOf(kk, x), [a2, b2] = spanOf(k, item); return q > a2 + 0.001 && p < b2 - 0.001; }));
-        if (clash) item.track = newTrack(k === 't' ? 't' : k === 'a' ? 'a' : 'v').id;
-      }
+      // v0.30: back to the v0.28 behaviour. Items that overlap in one row simply share it (laneItems gives them
+      // sub-lines) - a drop never makes a new track by surprise. A new track is made only on the "Drop here" strip.
       undo.push(before); redo = []; changed();
     };
     if (!locked) { addEventListener('pointermove', move); addEventListener('pointerup', up); }
@@ -754,10 +777,26 @@
     list.splice(i, 1, left, right);
     return true;
   }
-  function target() {                            // the selected item, else the main piece under the playhead
+  // The thing the tools (split, cut left / right) work on: the selected item; else, v0.30, what sits under the red line
+  // on the CHOSEN row (click a row's name to choose it); else the main piece under the red line, unless the main row
+  // is hidden - then any visible picture, text or sound under the red line. WHY: before, with the main row hidden or
+  // another row chosen, the tools still tried the main video and "did nothing until you clicked a clip".
+  function target() {
     if (sel) return sel;
-    const o = activeAt(now);
-    return o ? { k: 'v', i: line.segments.indexOf(o.s) } : null;
+    const under = (rowId) => {
+      for (const k of ['o', 't', 'a']) {
+        const i = line[LIST[k]].findIndex(x => (!rowId || x.track === rowId) && now > x.start + 0.001 && now < (x.end >= END ? 1e9 : x.end) - 0.001 && !((trkOf(k, x) || {}).hidden));
+        if (i >= 0) return { k, i };
+      }
+      return null;
+    };
+    const T = trk(activeTrack), mainHidden = !!(trk('main') || {}).hidden;
+    if (T && T.id !== 'main') { const u = under(T.id); if (u) return u; }
+    if (!mainHidden) {
+      const o = activeAt(now);
+      if (o && now <= mainLength() + 0.001) return { k: 'v', i: line.segments.indexOf(o.s) };
+    }
+    return under(null);
   }
   function split() {
     const t = target(); if (!t) return;
@@ -823,10 +862,11 @@
     edit(() => {
       const s = o.s, at = line.audio.findIndex(a => a.from === s.source && Math.abs(a.start - o.at) < 0.05);
       if (at >= 0) { line.audio.splice(at, 1); s.volume = 1; return; }
-      line.audio.push({ path: s.source, from: s.source, start: round(o.at), end: round(o.at + o.len), src_start: s.start, volume: s.volume || 1, fade_in: 0, fade_out: 0, track: dest('a', now, Math.max(1, total() - now)) });
+      line.audio.push({ path: s.source, from: s.source, start: round(o.at), end: round(o.at + o.len), src_start: s.start, volume: s.volume || 1, fade_in: 0, fade_out: 0, track: dest('a', o.at, o.len) });   // v0.30: the sound track is chosen for the piece's own time span, not for the red line
       s.volume = 0;
     });
   }
+  $('#eSound').addEventListener('click', extractAudio);
   function keyframe() {
     const item = current(); if (!item || (sel.k !== 'v' && sel.k !== 'o')) return SF.toast('Select a video piece or an overlay first.');
     const [a, b] = span(sel.k, item); if (now < a || now > b) return SF.toast('Move the red line inside it first.');
@@ -909,7 +949,7 @@
   const KEYS = [
     ['Space', 'Play / pause', () => play()], ['ArrowLeft', 'Back one frame', () => seek(now - FRAME)], ['ArrowRight', 'Forward one frame', () => seek(now + FRAME)],
     ['Shift+ArrowLeft', 'Back 10 frames', () => seek(now - 10 * FRAME)], ['Shift+ArrowRight', 'Forward 10 frames', () => seek(now + 10 * FRAME)],
-    ['ArrowUp', 'Previous cut', () => jumpCut(-1)], ['ArrowDown', 'Next cut', () => jumpCut(1)], ['Home', 'Go to start', () => seek(0)], ['End', 'Go to end', () => seek(mainLength())],
+    ['ArrowUp', 'Previous cut', () => jumpCut(-1)], ['ArrowDown', 'Next cut', () => jumpCut(1)], ['Home', 'Go to start', () => seek(0)], ['End', 'Go to end', () => seek(resultEnd())],
     ['Ctrl+B', 'Split at red line', split], ['Ctrl+Shift+B', 'Split all tracks', splitAll], ['Q', 'Delete left of red line', () => cutSide(true)], ['W', 'Delete right of red line', () => cutSide(false)],
     ['Delete', 'Delete selected', remove], ['Backspace', 'Delete selected', remove], ['V', 'Switch piece off / on', () => { if (sel && sel.k === 'v') edit(() => { current().disabled = !current().disabled; }); }],
     ['[', 'Select everything left of the red line', () => side(true)], [']', 'Select everything right of it', () => side(false)],
@@ -994,8 +1034,15 @@
   const FX_TRANSITION_SECONDS = 3, FX_LONG_SECONDS = 120;
   function addFx(label, props) {
     edit(() => {
-      const at = round(now), room = mainLength() - at;
-      const b = at + (props.transition ? FX_TRANSITION_SECONDS : Math.max(3, Math.min(FX_LONG_SECONDS, room)));
+      // v0.30: WHY - a look / filter / effect used to start at the red line even when the red line sat at (or past) the end
+      // of the video, so the clip covered nothing and "the effect did not work". Now: a chosen video piece gets the
+      // effect over exactly that piece, and a red line at the very end means "the whole video".
+      const piece = !props.transition && sel && sel.k === 'v' ? layout()[sel.i] : null;
+      let at = round(now);
+      if (!props.transition && !piece && mainLength() > 0 && at >= mainLength() - 0.2) at = 0;
+      const room = mainLength() - at;
+      const b = piece ? round(piece.at + piece.len) : at + (props.transition ? FX_TRANSITION_SECONDS : Math.max(3, Math.min(FX_LONG_SECONDS, room)));
+      if (piece) at = round(piece.at);
       let row = line.tracks.find(t => t.id !== 'main' && !t.locked && line.texts.some(x => x.track === t.id) &&
         line.texts.every(x => x.track !== t.id || x.fx) && rowFree(t, at, b));
       if (!row) { row = newTrack('t', 'end'); row.name = 'Effects'; }
@@ -1021,7 +1068,7 @@
       const coversCut = f.transition !== 'none' && f.effect === 'none' && f.filter === 'none' && layout().some((o, n) => n > 0 && !o.s.disabled && x.start - 0.05 <= o.at && o.at <= x.end + 0.05);
       if (f.transition && f.transition !== 'none' && !coversCut) {        // covers a cut: the real blend in seek() does the work
         const mid = (x.start + x.end) / 2, half = Math.max((x.end - x.start) / 2, 0.05), a = Math.max(0, 1 - Math.abs(t - mid) / half);
-        out.filter += f.transition === 'fadewhite' ? ` brightness(${1 + 3 * a})` : ` brightness(${1 - a})`;
+        out.filter += (f.transition === 'fadewhite' || f.transition === 'light leak') ? ` brightness(${1 + 3 * a})` : ` brightness(${1 - a})`;
       }
       out.filter += ` ${CSS[f.filter] || ''} brightness(${1 + (f.brightness || 0)}) contrast(${f.contrast || 1}) saturate(${f.saturation || 1})`;
       if (f.effect === 'pixelate' || f.effect === 'mirror split') { out.canvas = f.effect; out.canvasAmount = f.amount || 1; }   // v0.27: drawn on the canvas
@@ -1384,7 +1431,7 @@
       pick('filter', 'Filter', choices.filters) + pick('effect', 'Effect', choices.effects) + num('amount', 'Effect strength (1 = normal)', 0.25, 2, 0.05) +
       (choices.cutout && !current().freeze ? choose2('bg', 'Background behind people', choices.backgrounds, 'keep it') : '') + maskPanel(current()) +
       `<div class="grid4">${num('brightness', 'Brightness', -0.3, 0.3, 0.05)}${num('contrast', 'Contrast', 0.5, 2, 0.1)}${num('saturation', 'Colour', 0, 3, 0.1)}${num('clarity', 'Clarity', -1, 1, 0.1)}${num('zoom', 'Zoom', 1, 4, 0.1)}${num('pan_x', 'Pan across', -1, 1, 0.1)}${num('pan_y', 'Pan down', -1, 1, 0.1)}${fades}</div>` +
-      pick('rotate', 'Rotate', ['0', '90', '180', '270']) + `<div class="wrap">${check('mirror', 'Mirror')}${check('reverse', 'Reverse')}<button type="button" data-do="key">Add keyframe</button><button type="button" data-do="audio">Extract / restore sound</button><button type="button" data-do="match">Match cut with next</button>${current().compound ? '<button type="button" data-do="break">Break apart</button>' : ''}<button type="button" class="quiet" data-do="all">Use on all pieces</button></div>`;
+      pick('rotate', 'Rotate', ['0', '90', '180', '270']) + `<div class="wrap">${check('mirror', 'Flip sideways')}${check('flip_v', 'Flip upside down')}${check('reverse', 'Reverse')}<button type="button" data-do="key">Add keyframe</button><button type="button" data-do="audio">Extract / restore sound</button><button type="button" data-do="match">Match cut with next</button>${current().compound ? '<button type="button" data-do="break">Break apart</button>' : ''}<button type="button" class="quiet" data-do="all">Use on all pieces</button></div>`;
     if (k === 't' && current().fx) return `<h2>${esc(current().fx.label || 'Effect')} (Library clip)</h2><div class="grid4">${num('start', 'From (s)', 0, END, 0.1)}${num('end', 'To (s)', 0, END + 5, 0.1)}${num('fx.amount', 'Strength (1 = normal)', 0.25, 2, 0.05)}</div>`;
     if (k === 't') return '<h2>Text</h2>' + `<label class="field"><span>Ready-made style</span><select data-title><option value="">choose...</option>${Object.keys(TITLES).map(v => `<option>${v}</option>`).join('')}</select></label>` + '<label class="field"><span>Words</span><textarea data-f="text" rows="2" maxlength="200"></textarea></label>' +
       `<div class="grid4">${num('start', 'From (s)', 0, END, 0.1)}${num('end', 'To (s)', 0, END + 5, 0.1)}${place}${num('size', 'Size', 20, 300, 5)}</div>` +
@@ -1398,7 +1445,7 @@
       (o.kind === 'video' ? `<div class="grid4">${num('src_start', 'Skip first (s)', 0, 1e6, 0.5)}${num('volume', 'Volume', 0, 2, 0.1)}</div>` : '') +
       choose2('blend', 'Blend mode', choices.blends) + maskPanel(o) +
       (o.kind !== 'sticker' && choices.cutout ? check('remove_bg', 'Remove the background (keep only people)') : '') +
-      `<div class="wrap">${check('mirror', 'Mirror')}<button type="button" data-do="key">Add keyframe</button><button type="button" data-do="follow">Follow what is under it</button></div>`;
+      `<div class="wrap">${check('mirror', 'Flip sideways')}${check('flip_v', 'Flip upside down')}<button type="button" data-do="key">Add keyframe</button><button type="button" data-do="follow">Follow what is under it</button></div>`;
   }
   // v0.24 Inspector tabs (like CapCut): the same controls, sorted into fixed tabs along the top.
   // WHY: folding groups made the panel long and jumpy. Tabs show one group at a time, so nothing expands or scrolls.
@@ -1458,13 +1505,16 @@
   function inspector() {
     const box = $('#eInspector'), item = current();
     if (!item || !choices) { box.innerHTML = '<p class="hint">Click a piece, text, overlay or sound on the timeline to change it. The tab below holds the settings for the whole video.</p>'; box.dataset.for = ''; drawTabs([]); showTab('whole'); return; }
-    if (box.contains(document.activeElement) && box.dataset.for === sel.k + sel.i && !(pickTab && inspTab === 'whole')) return;
+    if (box.contains(document.activeElement) && box.dataset.for === sel.k + sel.i && !(pickTab && inspTab === 'whole')) { syncInspector(); return; }
     const changedClip = box.dataset.for !== sel.k + sel.i || (pickTab && inspTab === 'whole');           // a clip was clicked (again): leave Export for its first tab
     pickTab = false;
     box.dataset.for = sel.k + sel.i;
     box.innerHTML = panel() + (item.keyframes && item.keyframes.length ? `<p class="hint">${item.keyframes.length} keyframe(s). <button type="button" class="quiet" data-do="nokeys">Remove them</button></p>` : '');
     const made = groupInspector(box); drawTabs(made); showTab(changedClip ? (sel.k === 'a' ? (made.includes('audio') ? 'audio' : made[0]) : made[0]) : inspTab);
-    box.querySelectorAll('[data-f]').forEach(el => {
+    box.querySelectorAll('[data-f]').forEach(el => fillOne(el, item));
+  }
+  // Puts one item value into one Properties field.
+  function fillOne(el, item) {
       const f = el.dataset.f;
       if (f.startsWith('mask.')) {
         const v = item.mask ? item.mask[f.slice(5)] : '';
@@ -1477,7 +1527,15 @@
       else if (el.type === 'checkbox') el.checked = !!item[f];
       else if (el.type === 'color') el.value = item[f] ? '#' + String(item[f]).replace('#', '') : f === 'chroma' ? '#00ff00' : '#ffffff';
       else el.value = item[f] === undefined ? (f === 'anim' ? 'pop' : f === 'contrast' || f === 'saturation' ? 1 : 0) : item[f];
-    });
+  }
+  // v0.30: keep the Properties box in step with the picture. Resizing, turning or dragging an image in the preview
+  // (or on the timeline) changes the item, and the open Properties fields now show the new numbers straight away.
+  // The field you are typing in is left alone. WHY: before, the box only refreshed when nothing in it had focus.
+  const leaveFields = () => { const a = document.activeElement; if (a && a.closest && a.closest('#eInspector')) a.blur(); };   // acting on the picture ends typing in a Properties field
+  function syncInspector() {
+    const box = $('#eInspector'), item = current();
+    if (!item || box.dataset.for !== sel.k + sel.i) return;
+    box.querySelectorAll('[data-f]').forEach(el => { if (el !== document.activeElement) fillOne(el, item); });
   }
   const box_reset = () => { const b = $('#eInspector'); b.dataset.for = ''; inspector(); };
   $('#eInspector').addEventListener('change', e => {
@@ -2034,7 +2092,7 @@
 
   $('#ePlay').addEventListener('click', () => play());
   // ---- player bar: seek line, jump to a time, speed, volume ----
-  const toTotal = () => showingResult ? video.duration || 0 : mainLength();
+  const toTotal = () => showingResult ? video.duration || 0 : resultEnd();
   function goTo(t) { t = Math.max(0, Math.min(t, toTotal())); if (showingResult) { video.currentTime = t; now = t; drawHead(); } else seek(t); }
   $('#eSeek').addEventListener('input', e => goTo(toTotal() * (+e.target.value) / 1000));
   function parseTime(text) {                         // "3:00" -> 180, "1:02:30" -> 3750, "95" -> 95, "1m30s" -> 90
@@ -2350,12 +2408,12 @@
     if (R) activeTrack = R.id;
     const has = chosen().length > 0;
     const m = popup(fakeAnchor(e),
-      (has ? `<button type="button" role="menuitem" data-c="copy">${ic('copy')} Copy</button><button type="button" role="menuitem" data-c="cut">${ic('scissors')} Cut</button><button type="button" role="menuitem" data-c="dup">${ic('copy')} Duplicate</button><button type="button" role="menuitem" data-c="del">${ic('trash-2')} Delete</button><button type="button" role="menuitem" data-c="split">${ic('scissors')} Split at the red line</button><div class="tm-sep"></div>` : '') +
+      (has ? `<button type="button" role="menuitem" data-c="copy">${ic('copy')} Copy</button><button type="button" role="menuitem" data-c="cut">${ic('scissors')} Cut</button><button type="button" role="menuitem" data-c="dup">${ic('copy')} Duplicate</button><button type="button" role="menuitem" data-c="del">${ic('trash-2')} Delete</button><button type="button" role="menuitem" data-c="split">${ic('scissors')} Split at the red line</button>${sel && sel.k === 'v' ? `<button type="button" role="menuitem" data-c="sound">${ic('music')} Extract sound</button>` : ''}<div class="tm-sep"></div>` : '') +
       `<button type="button" role="menuitem" data-c="paste" ${clipboard && R && !R.locked ? '' : 'disabled'}>${ic('clipboard-paste')} Paste here${R ? ' (' + esc(R.name) + ')' : ''}</button>` +
       (R ? `<button type="button" role="menuitem" data-c="row">${ic('list')} Select everything on this row</button><button type="button" role="menuitem" data-c="addv">${ic('plus')} New video row above</button>` : ''));
     m.addEventListener('click', ev => {
       const c = ev.target.closest('[data-c]'); if (!c) return; closeMenu();
-      ({ copy: () => { copy(); SF.toast('Copied. Click a row and press Ctrl+V, or right-click a row and choose Paste here.'); }, cut: () => { copy(); remove(); }, dup: () => $('#eCopy').click(), del: remove, split: split,
+      ({ copy: () => { copy(); SF.toast('Copied. Click a row and press Ctrl+V, or right-click a row and choose Paste here.'); }, cut: () => { copy(); remove(); }, dup: () => $('#eCopy').click(), del: remove, split: split, sound: extractAudio,
         paste: () => pasteAt(rowId, t), row: () => choose(everyItem().filter(x => x.k === 'v' ? rowId === 'main' : x.item.track === rowId)), addv: () => { activeTrack = rowId; addTrack('v'); } })[c.dataset.c]();
     });
   }
@@ -2407,7 +2465,7 @@
     const knob = dot(0, -h / 2 - 26, 'rt', 'Drag to turn it (Shift = steps of 15 degrees)');
     const hostBox = () => handlesHost.getBoundingClientRect();
     corners.forEach(c => c.addEventListener('pointerdown', e => {
-      e.preventDefault(); e.stopPropagation(); remember();
+      e.preventDefault(); e.stopPropagation(); leaveFields(); remember();
       const hb = hostBox(), d0 = Math.hypot(e.clientX - hb.left - cx, e.clientY - hb.top - cy) || 1, s0 = sel.k === 'o' ? item.scale : item.size;
       const move = ev => {
         const f = Math.hypot(ev.clientX - hb.left - cx, ev.clientY - hb.top - cy) / d0;
@@ -2419,7 +2477,7 @@
       addEventListener('pointermove', move); addEventListener('pointerup', up);
     }));
     knob.addEventListener('pointerdown', e => {
-      e.preventDefault(); e.stopPropagation(); remember();
+      e.preventDefault(); e.stopPropagation(); leaveFields(); remember();
       const hb = hostBox();
       const move = ev => {
         let a = Math.atan2(ev.clientY - hb.top - cy, ev.clientX - hb.left - cx) * 180 / Math.PI + 90;

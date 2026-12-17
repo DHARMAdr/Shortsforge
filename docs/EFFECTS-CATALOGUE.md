@@ -47,6 +47,7 @@ type. Works on: the main row, from the second piece on. Cost: low-medium (the ov
 | dissolve | true cross-fade (same as fade in the window) | dissolve |
 | fadeblack | old piece goes dark, then new piece comes up | fadeblack |
 | fadewhite | old piece goes white, then new piece comes down | fadewhite |
+| light leak | a warm light sweeps diagonally across while the two pieces dissolve, burning toward white at the middle (own recipe, not copied code) | light leak |
 | slideleft | new piece slides in from the right | slideleft |
 | slideright | new piece slides in from the left | slideright |
 | slideup | new piece slides in from below | slideup |

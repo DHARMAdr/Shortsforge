@@ -83,7 +83,7 @@ EFFECTS = ("none", "shake", "zoom in", "zoom out", "zoom punch", "glitch", "vhs"
            "blur", "sharpen", "flash", "pixelate", "film grain", "mirror split", "edge glow",
            "pulse", "spin in", "rgb split")
 TRANSITIONS = ("none", "fade", "dissolve", "fadeblack", "fadewhite", "slideleft", "slideright",
-               "slideup", "wipeleft", "circleopen", "pixelize", "zoomin")
+               "slideup", "wipeleft", "circleopen", "pixelize", "zoomin", "light leak")
 TEXT_STYLES = ("outline", "box", "plain")
 AUDIO_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
 
@@ -222,7 +222,7 @@ def fx_chain(fx: dict, start: float, end: float, width: int, height: int, uid: s
     d = max(end - start, 0.1)
     if fx["transition"] != "none" and fx["effect"] == "none" and fx["filter"] == "none":
         mid, half = (start + end) / 2, max((end - start) / 2, 0.05)
-        sign = "" if fx["transition"] == "fadewhite" else "-"
+        sign = "" if fx["transition"] in ("fadewhite", "light leak") else "-"
         return "transition", f"eq=brightness='{sign}max(0,1-abs(t-{mid:.3f})/{half:.3f})':eval=frame"
     steps = []
     if FILTERS[fx["filter"]]:
@@ -269,6 +269,15 @@ def fx_chain(fx: dict, start: float, end: float, width: int, height: int, uid: s
     elif e == "spin in":
         steps.append(f"rotate='6.2832*max(0,1-{T}/0.5)':c=black")
     return "effect", ",".join(steps)
+
+
+# v0.29.2: "light leak" transition = a cross-dissolve with a warm light that sweeps across and burns toward white.
+# Our OWN recipe, written from the plain description of the look (a flash that peaks mid-way, plus a soft diagonal band that
+# travels across the picture). xfade's "custom" mode runs this per pixel on each plane: A = old picture, B = new picture,
+# P = progress (1 -> 0), X/Y = position. Plane 0 is brightness (pushed up toward white); planes 1 and 2 are colour (nudged warm).
+# HOW TO IMPROVE: let people pick the strength and the colour of the leak.
+_LEAK = "((1-abs(2*(1-P)-1))*0.8+exp(-pow(X/W*0.7+Y/H*0.3-(1-P),2)*12)*0.5)*0.6"
+LIGHT_LEAK_EXPR = (f"A*P+B*(1-P)+if(eq(PLANE,0),255*{_LEAK}*0.9,if(eq(PLANE,1),-28*{_LEAK},22*{_LEAK}))").replace(",", "\\,")
 
 
 def fx_graph(items: list, video: str, width: int, height: int):
@@ -321,7 +330,7 @@ def clean(timeline: dict) -> dict:
             "zoom": _num(raw.get("zoom"), 1.0, 1.0, 4.0),
             "pan_x": _num(raw.get("pan_x"), 0.0, -1.0, 1.0),
             "pan_y": _num(raw.get("pan_y"), 0.0, -1.0, 1.0),
-            "mirror": bool(raw.get("mirror")), "reverse": bool(raw.get("reverse")),
+            "mirror": bool(raw.get("mirror")), "flip_v": bool(raw.get("flip_v")), "reverse": bool(raw.get("reverse")),
             "stabilize": bool(raw.get("stabilize")), "enhance": bool(raw.get("enhance")),      # Enhance menu
             "denoise": bool(raw.get("denoise")), "voice": bool(raw.get("voice")),
             "rotate": rotate if rotate in (0, 90, 180, 270) else 0,
@@ -399,6 +408,8 @@ def segment_filter(seg: dict, width: int, height: int, fit: str, bar: str = "000
     chain.append({90: "transpose=1", 180: "hflip,vflip", 270: "transpose=2"}.get(seg["rotate"], "null"))
     if seg["mirror"]:
         chain.append("hflip")
+    if seg.get("flip_v"):                       # v0.30: Flip vertically
+        chain.append("vflip")
     if seg["zoom"] > 1.001:
         z = seg["zoom"]
         chain.append(f"crop=iw/{z:.3f}:ih/{z:.3f}:(iw-iw/{z:.3f})*{(seg['pan_x'] + 1) / 2:.3f}"
@@ -724,6 +735,8 @@ def render(timeline: dict, out_file, log=print, preview: bool = False, output=No
                     graph.append(f"[{audio}][{i}:a]concat=n=2:v=0:a=1[a{i}]")
                     video, audio, total = f"v{i}", f"a{i}", total + lengths[i]
                     continue
+                if k == "light leak":
+                    k = "custom:expr='" + LIGHT_LEAK_EXPR + "'"
                 graph.append(f"[{video}][{i}:v]xfade=transition={k}:duration={sec:.3f}"
                              f":offset={total - sec:.3f}[v{i}]")
                 graph.append(f"[{audio}][{i}:a]acrossfade=d={sec:.3f}[a{i}]")

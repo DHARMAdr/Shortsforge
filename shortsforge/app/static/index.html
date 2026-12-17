@@ -156,7 +156,14 @@
   .zoombox input[type=range] { width: 110px; margin: 0; align-self: center; vertical-align: middle; }
   .zoombox button.ico { margin: 0; }
   .tlheads { flex: 0 0 132px; background: var(--panel); border-right: 1px solid var(--rule); z-index: 2; }
-  .thspace { height: 23px; box-sizing: border-box; border-bottom: 1px solid var(--rule); }
+  .thspace { height: 23px; box-sizing: border-box; border-bottom: 1px solid var(--rule); position: relative; z-index: 21; background: var(--panel); display: flex; align-items: center; padding: 0 8px; }
+  /* v0.30: the "Also export as" boxes sit in two even columns, box and words on one line */
+  #eOutBoxes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; align-items: center; }
+  #eOutBoxes label { display: flex; align-items: center; gap: 7px; min-width: 0; white-space: nowrap; margin: 0; }
+  #eOutBoxes input[type=checkbox], .eside label.check input[type=checkbox] { flex: none; margin: 0; }
+  .eside label.check { display: flex; align-items: center; gap: 7px; }
+  .thspace b { font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: .04em; }
+  .tlwrap .ruler { position: relative; z-index: 20; background: var(--panel); }   /* v0.30: opaque, so the frozen scale hides the rows that pass under it */
   .thead { box-sizing: border-box; display: flex; align-items: center; gap: 1px; padding: 0 2px 0 5px; border-bottom: 1px solid var(--rule); font-size: 11px; cursor: pointer; overflow: hidden; color: var(--muted); }
   .thead .tn { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink); }
   .thead[aria-current="true"] { box-shadow: inset 3px 0 0 var(--leader); background: color-mix(in srgb, var(--leader) 10%, transparent); }
@@ -836,17 +843,25 @@
     background-repeat: no-repeat; background-position: right 9px center; background-size: 12px 12px; }
   .ebar select, .eside select { text-align: left; text-align-last: left; padding-left: 8px; padding-right: 24px; }
   .view > h1, .view h1, .view > div > h1, .view .lead, .view > p.lead { text-align: center; }
+  #view-teach h1, #view-teach .lead { text-align: left; margin-left: 0; }
   .view .lead { margin-left: auto; margin-right: auto; max-width: 64ch; }
-  #view-clips h1, #view-clips .lead, #view-teach h1, #view-teach .lead, #view-create h1 { text-align: center; }
-  #view-teach .card > h2, #view-teach .card > h3, #view-teach section > h2, #view-create .card > h2, #view-clips .card > h2 { text-align: center; }
-  #view-teach .card > .hint, #view-teach .card > p { text-align: center; margin-left: auto; margin-right: auto; max-width: 70ch; }
-  #view-teach .card .row, #view-teach .card .wrap, #view-clips .pickbar, #view-clips .card .wrap { justify-content: center; }
+  #view-clips h1, #view-clips .lead, #view-create h1 { text-align: center; }
+  #view-create .card > h2, #view-clips .card > h2 { text-align: center; }
+  #view-clips .pickbar, #view-clips .card .wrap { justify-content: center; }
   #recent, .recent { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-  #view-teach, #view-create > .card, #clipsList { text-align: center; }
-  #view-teach input[type=text], #view-teach textarea, #view-create input[type=text] { text-align: left; }
-  #view-teach .card, #view-teach section { display: grid; justify-items: center; gap: 8px; }
-  #view-teach .wrap, #view-teach .row { justify-content: center; }
-  #view-teach .card > input, #view-teach .card > .wrap, #view-teach section > input { width: min(720px, 100%); }
+  #view-create > .card, #clipsList { text-align: center; }
+  #view-create input[type=text] { text-align: left; }
+  /* v0.30: the Teach tab reads like a form - everything starts at the left edge, in one tidy column, instead of being centred */
+  #view-teach { text-align: left; max-width: 960px; margin-left: 0; margin-right: auto; }
+  #view-teach .banner { text-align: left; }
+  #view-teach .card, #view-teach section { display: grid; justify-items: start; gap: 8px; text-align: left; }
+  #view-teach h2 { margin: 6px 0 0; font-size: 15px; text-align: left; }
+  #view-teach .hint, #view-teach p { text-align: left; max-width: 80ch; }
+  #view-teach .wrap, #view-teach .row { justify-content: flex-start; align-items: center; width: 100%; }
+  #view-teach .wrap > input[type=text], #view-teach .row > input[type=text] { flex: 1 1 280px; min-width: 0; text-align: left; }
+  #view-teach section > input, #view-teach section > select { width: 100%; }
+  #view-teach textarea { text-align: left; }
+  #view-teach .packsec { border-top: 1px solid var(--rule); padding-top: 12px; }
   #view-clips button, #view-teach button { height: 30px; padding: 0 12px; font-size: 13px; }
   #view-clips .recent button { height: auto; min-height: 36px; padding: 6px 14px; flex-direction: column; gap: 1px; }
   #view-clips select, #view-teach select { height: 30px; min-height: 0; font-size: 13px; width: auto; min-width: 120px; }
@@ -1448,6 +1463,7 @@
         <button type="button" class="ico" id="eCopy" data-icon="copy" data-tip="Duplicate the selected piece">Duplicate</button>
         <button type="button" class="ico" id="eDelete" data-icon="trash-2" data-tip="Delete the selected piece" data-key="Delete">Delete</button>
         <button type="button" class="ico" id="eFreeze" data-icon="snowflake" data-tip="Freeze frame: hold the picture still">Freeze frame</button>
+        <button type="button" class="ico" id="eSound" data-icon="music" data-tip="Extract sound: the selected video piece's sound moves to its own sound track (the piece goes quiet). Press again to put it back. Then you can cut, mute or delete just part of the sound." data-key="Ctrl+Shift+S">Extract sound</button>
         <button type="button" class="ico" id="eExtract" data-icon="arrow-up-to-line" data-tip="Extract the marked range (I and O keys) or the selected piece onto a track of its own. Your main video stays whole. Hold Shift to take it out of the main video." data-key="Alt+E">Extract range</button>
         <button type="button" class="ico" id="eFrame" aria-pressed="false" data-icon="frame" data-tip="Frame by frame: the preview moves one frame at a time (arrows, mouse wheel or the step buttons) so you can cut very exactly" data-key="Alt+F">Frame by frame</button>
         <span class="sep"></span>

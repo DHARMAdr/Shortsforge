@@ -64,6 +64,7 @@
     fade: id => `<defs><linearGradient id="l${id}" x1="0" x2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000"/></linearGradient></defs>${SCENE}<rect width="40" height="30" fill="url(#l${id})"/>`,
     fadeblack: id => SCENES.fade(id),
     fadewhite: id => `<defs><linearGradient id="l${id}" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/></linearGradient></defs>${SCENE}<rect width="40" height="30" fill="url(#l${id})"/><rect x=".5" y=".5" width="39" height="29" fill="none" stroke="#000"/>`,
+    'light leak': id => `<defs><linearGradient id="l${id}" x1="0" x2="1"><stop offset="0" stop-color="#ffb347" stop-opacity="0"/><stop offset="0.6" stop-color="#ffd9a0" stop-opacity=".9"/><stop offset="1" stop-color="#fff"/></linearGradient></defs>${SCENE}<rect width="44" height="30" fill="url(#l${id})"/>`,
     dissolve: () => SCENE + '<g>' + dots(110, 11).replace(/#777/g, '#fff') + '</g>',
     slideleft: () => `<g transform="translate(-8 0)">${SCENE}</g><path d="M36 15 H22 M26 10 L20 15 L26 20" stroke="#000" stroke-width="1.6" fill="none"/>`,
     slideright: () => `<g transform="translate(8 0)">${SCENE}</g><path d="M4 15 H18 M14 10 L20 15 L14 20" stroke="#000" stroke-width="1.6" fill="none"/>`,

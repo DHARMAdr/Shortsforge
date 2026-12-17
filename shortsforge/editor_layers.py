@@ -120,7 +120,7 @@ def clean_overlays(raw) -> list:
                     "src_start": number(item.get("src_start"), 0.0, 0.0, 1e6), **base,
                     "opacity": number(item.get("opacity"), 1.0, 0.05, 1.0),
                     "rotate": number(item.get("rotate"), 0.0, -360.0, 360.0),
-                    "mirror": bool(item.get("mirror")), "reverse": bool(item.get("reverse")) and kind == "video",
+                    "mirror": bool(item.get("mirror")), "flip_v": bool(item.get("flip_v")), "reverse": bool(item.get("reverse")) and kind == "video",
                     "alt": clean_alt(item.get("alt")),
                     "stabilize": bool(item.get("stabilize")), "enhance": bool(item.get("enhance")),
                     "denoise": bool(item.get("denoise")), "voice": bool(item.get("voice")),
@@ -351,6 +351,8 @@ def overlay_graph(overlays: list, video: str, width: int, height: int, first_inp
             head = f"[{picture_input}:v]"
         if o["mirror"]:
             chain.append("hflip")
+        if o.get("flip_v"):                     # v0.30: turned upside down (the "Flip vertically" box in Properties)
+            chain.append("vflip")
         if abs(o["rotate"]) > 0.01:
             angle = o["rotate"] * 3.14159265 / 180
             chain.append(f"rotate={angle:.5f}:ow='hypot(iw,ih)':oh=ow:c=black@0")

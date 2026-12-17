@@ -85,8 +85,9 @@ class V0291Static(unittest.TestCase):
         js = (self.root / "layout.js").read_text(encoding="utf-8")
         self.assertIn("h += el.offsetHeight", js)
 
-    def test_clashing_drop_gets_own_row(self):
-        self.assertIn("gets its OWN real row", (self.root / "editor.js").read_text(encoding="utf-8"))
+    def test_clashing_drop_shares_the_row_again(self):
+        # v0.30 reverted the v0.29.1 "own real row" rule: overlapping items share a row (sub-lines).
+        self.assertNotIn("gets its OWN real row", (self.root / "editor.js").read_text(encoding="utf-8"))
 
     def test_inspector_pick_tab_and_title(self):
         js = (self.root / "editor.js").read_text(encoding="utf-8")
