@@ -72,6 +72,7 @@ from .assistant import looker
 from .jobs import JobManager
 from .localai import LocalAI, LocalAIError
 from .memory import Memory
+from .companion import Companion
 from .settings import Settings
 from .prefs import Prefs
 
@@ -85,6 +86,23 @@ PWA_MANIFEST = {"name": "ShortsForge", "short_name": "ShortsForge", "display": "
 CHUNK = 256 * 1024
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".flv", ".wmv", ".ts"}
 MAX_UPLOAD = 20 * 1024 ** 3            # 20 GB, a safety limit
+
+# v0.31 security. WHY: the app listens only on this PC (and, if you switch it on, your home network), so the
+# real dangers are a web page in your browser talking to it, and someone on the network guessing the key.
+# Content-Security-Policy: the window may only load things from itself, can not be put inside another page,
+# and can not send data to other websites. ('unsafe-inline' stays because the window's own scripts are inline.)
+SECURITY_HEADERS = {
+    "Content-Security-Policy": ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+                                "img-src 'self' data: blob:; media-src 'self' blob: data:; font-src 'self' data:; "
+                                "connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; "
+                                "object-src 'none'; form-action 'self'"),
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",               # the secret key is in the address: never pass it on
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(), geolocation=(), payment=(), usb=()",   # microphone stays: voice input
+}
+MAX_BAD_TRIES = 8                      # wrong keys from one address ...
+BAD_TRY_WINDOW = 60                    # ... within this many seconds => that address waits (rate limit)
 MAX_CHAT_TEXT = 4000                   # characters per chat message
 MAX_STORED_CHAT = 200                  # messages kept in the chat file
 NO_AI_REPLY = ("I can do video commands without any AI. Type **help** to see them, for example "
@@ -117,6 +135,8 @@ class AppState:
         self.chat_lock = threading.Lock()         # one chat answer at a time
         self.chat_file = self.out_dir / "_chat.json"
         self.memory = Memory(self.out_dir / "_memory.json")
+        self.bad_tries = {}                    # address -> times of wrong keys (rate limit, see _suspicious)
+        self.companion = Companion(self.out_dir / "_companion.json")   # goals + reminders (offline, local file)
         self.feedback_file = self.out_dir / "_feedback.jsonl"
         self.ui_keys = []                         # the editor's current keyboard shortcuts (sent by the window)
         self.context = {}                         # what is on screen: view, video, marked range (sent with each chat)
@@ -515,7 +535,8 @@ def build_page(state=None) -> bytes:
     """
     page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     scripts = "".join(f"<script>\n{p.read_text(encoding='utf-8')}\n</script>\n"
-                      for p in sorted(STATIC_DIR.glob("*.js")))
+                      # icons.js goes first: other screens draw icons while they start (alphabetical order broke that)
+                      for p in sorted(STATIC_DIR.glob("*.js"), key=lambda p: (p.name != "icons.js", p.name)))
     page = page.replace("<!--EXTRA-SCRIPTS-->", scripts)
     prefs = state.prefs.all() if state is not None else {}
     shim = (PREF_SHIM.replace("%PREFS%", json.dumps(prefs).replace("</", "<\\/"))
@@ -535,19 +556,62 @@ def make_server(state: AppState, port: int = 0, lan: bool = False) -> ThreadingH
         def log_message(self, *args):          # keep the console quiet
             pass
 
+        def end_headers(self):
+            """Every answer (pages, files, errors) carries the security headers."""
+            for key, value in SECURITY_HEADERS.items():
+                self.send_header(key, value)
+            super().end_headers()
+
+        def _suspicious(self, why: str):
+            """Write a line to _security.log and count wrong tries per address (simple rate limit)."""
+            ip = self.client_address[0] if self.client_address else "?"
+            now = time.time()
+            tries = [t for t in state.bad_tries.get(ip, []) if now - t < BAD_TRY_WINDOW] + [now]
+            state.bad_tries[ip] = tries[-MAX_BAD_TRIES * 2:]
+            try:
+                log = state.out_dir / "_security.log"
+                if log.exists() and log.stat().st_size > 200_000:       # keep it small
+                    log.write_text(log.read_text(encoding="utf-8")[-100_000:], encoding="utf-8")
+                with open(log, "a", encoding="utf-8") as handle:
+                    handle.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {ip} {why} {self.command} "
+                                 f"{self.path.split('?')[0][:80]}\n")        # never the key itself
+            except OSError:
+                pass
+
+        def _blocked(self) -> bool:
+            ip = self.client_address[0] if self.client_address else "?"
+            now = time.time()
+            return len([t for t in state.bad_tries.get(ip, []) if now - t < BAD_TRY_WINDOW]) >= MAX_BAD_TRIES
+
         # ----- helpers -----------------------------------------------------
         def _query(self):
             return urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
 
         def _authorized(self) -> bool:
+            if self._blocked():
+                self._suspicious("too many wrong tries")
+                return False
             host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
             if lan:
                 if not lan_tools.is_private_host(host):
+                    self._suspicious("public host name")
                     return False                # the phone door only answers private addresses
             elif host not in ("127.0.0.1", "localhost"):
+                self._suspicious("wrong host name")
                 return False                    # blocks "DNS rebinding" tricks
             given = self.headers.get("X-Token") or (self._query().get("t") or [""])[0]
-            return secrets.compare_digest(given, state.token)
+            if not secrets.compare_digest(given.encode("utf-8", "replace"), state.token.encode()):
+                self._suspicious("wrong key")
+                return False
+            return True
+
+        def _same_origin(self) -> bool:
+            """CSRF guard: a request that names another website as its origin is refused. (Our own window sends
+            no Origin or the same one; other programs such as the phone page send none.)"""
+            origin = self.headers.get("Origin")
+            if not origin:
+                return True
+            return urllib.parse.urlparse(origin).netloc == (self.headers.get("Host") or "")
 
         def _send(self, status: int, body: bytes, ctype: str, extra=None):
             self.send_response(status)
@@ -916,6 +980,9 @@ def make_server(state: AppState, port: int = 0, lan: bool = False) -> ThreadingH
         def _route_post(self):
             route = urllib.parse.urlparse(self.path).path
             if not self._authorized():
+                return self._fail(403, "Not allowed.")
+            if not self._same_origin():
+                self._suspicious("request from another website")
                 return self._fail(403, "Not allowed.")
             if route == "/api/upload":
                 return self._upload()

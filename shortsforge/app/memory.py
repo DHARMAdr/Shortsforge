@@ -47,6 +47,16 @@ class Memory:
     def clear(self) -> None:
         self._save([])
 
+    def forget(self, words: str) -> int:
+        """Remove only the notes that contain ALL the given words. Returns how many were removed."""
+        wanted = [w for w in str(words or "").lower().split() if len(w) > 2]
+        if not wanted:
+            return 0
+        notes = self.all()
+        keep = [n for n in notes if not all(w in n["text"].lower() for w in wanted)]
+        self._save(keep)
+        return len(notes) - len(keep)
+
     def texts(self) -> list:
         return [n["text"] for n in self.all()]
 

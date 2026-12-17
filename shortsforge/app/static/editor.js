@@ -381,6 +381,8 @@
   }
   function play(on = !playing) {
     playing = on && (resultEnd() > 0 || showingResult);
+    // data-iconed tells icons.js the picture is already there, so it does not add a second play symbol.
+    $('#ePlay').dataset.iconed = '1';
     $('#ePlay').innerHTML = SF.icons.svg(playing ? 'pause' : 'play'); $('#ePlay').setAttribute('aria-label', playing ? 'Pause' : 'Play');
     if (playing) {
       if (now >= resultEnd() - 0.05) now = 0;
@@ -612,6 +614,11 @@
   function drawHead() {
     const head = tracks.querySelector('.playhead');
     if (head) head.style.left = now * pps + 'px';
+    // While the video plays, turn the timeline like a page so the red line never runs off screen.
+    if (!video.paused) {
+      const x = now * pps, left = scroller.scrollLeft, width = scroller.clientWidth;
+      if (x > left + width - 40 || x < left) scroller.scrollLeft = Math.max(0, x - 60);
+    }
     const total = showingResult ? video.duration || 0 : resultEnd();
     $('#eTime').textContent = SF.tc(now) + ' / ' + SF.tc(total);
     if (document.activeElement !== $('#eSeek')) $('#eSeek').value = total ? Math.round(1000 * now / total) : 0;
@@ -642,6 +649,15 @@
     const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); if (started) changed(); };
     addEventListener('pointermove', move); addEventListener('pointerup', up);
   }
+  // A guide line with the time under the mouse. It is only a picture: it never changes the timeline.
+  // HOW TO IMPROVE: also show a small picture of that moment above the line.
+  const hover = document.createElement('div'); hover.className = 'hoverline'; hover.hidden = true; hover.append(document.createElement('b'));
+  tracks.addEventListener('pointermove', e => {
+    if (e.buttons) { hover.hidden = true; return; }                       // hidden while dragging
+    if (hover.parentNode !== tracks) tracks.append(hover);                 // draw() replaces the rows, so put it back
+    const t = timeAt(e); hover.style.left = t * pps + 'px'; hover.firstChild.textContent = SF.tc(t); hover.hidden = false;
+  });
+  tracks.addEventListener('pointerleave', () => { hover.hidden = true; });
   tracks.addEventListener('dblclick', e => { if (e.target.closest('.endarrow') && line.end_at > 0) edit(() => { line.end_at = 0; }); });
   tracks.addEventListener('pointerdown', e => {
     const el = e.target.closest('.item');
@@ -976,7 +992,11 @@
   };
   addEventListener('keydown', e => {
     if ($('#view-editor').hidden || $('#eHelp').open || document.querySelector('dialog[open]')) return;
-    const typing = e.target.closest('input, textarea, select');
+    // WHY: only boxes you TYPE in may keep the keys. Before, a focused slider or tick box (zoom, volume, "Safe margins")
+    //      was treated as typing, so Space, Ctrl+Z and the rest silently stopped working until you clicked elsewhere.
+    const typing = e.target.closest('textarea, select, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button])');
+    // A focused slider keeps its own arrow / Home / End keys.
+    if (e.target.matches('input[type=range]') && /^(Arrow|Home|End|Page)/.test(e.key)) return;
     if (typing && !(e.ctrlKey && /^[bse]$/i.test(e.key))) return;
     const found = KEYS.find(k => k[0] === keyName(e));
     if (!found) return;
@@ -2115,6 +2135,7 @@
   });
   $('#eSpeed').addEventListener('change', e => { speed = +e.target.value; video.playbackRate = showingResult ? speed : video.playbackRate; if (!showingResult) seek(now); });
   function paintVolume() {
+    $('#eMute').dataset.iconed = '1';
     $('#eMute').innerHTML = SF.icons.svg(muted || vol === 0 ? 'volume-x' : 'volume-2'); $('#eMute').setAttribute('aria-pressed', String(muted));
     video.muted = muted; video.volume = showingResult ? vol : video.volume;
   }

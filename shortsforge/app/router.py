@@ -67,6 +67,11 @@ HELP_TEXT = """Here is what I can do. You can type it in your own words:
 - add <video name> to the editor, undo, redo, export the edit
 - turn web search on, call you Jarvis, add folder D:\\Recordings
 
+**Remember things (works offline)**
+- remember that my channel is about cooking / what do you remember
+- remind me to post at 6 pm / my reminders
+- add goal post 3 shorts this week / my goals
+
 **Save and combine**
 - save clip 2 to my PC / save all my shorts to my PC
 - combine all my shorts into one video (you can still edit it in the editor)
@@ -290,6 +295,21 @@ def parse(text: str):
         return {"intent": "recall"}
     if re.search(r"\b(?:forget (?:everything|all|it all)|clear (?:your |the )?memory|wipe (?:your )?memory)\b", low):
         return {"intent": "forget"}
+
+    # ----- v0.31 goals and reminders (offline) -----
+    m = re.match(r"(?:please )?remind me(?: to| about| that)?\s+(.+?)(?: in (\d{1,4}) (minutes?|mins?|hours?))?$", raw, re.I)
+    if m and len(m.group(1)) > 2:
+        minutes = None
+        if m.group(2):
+            minutes = int(m.group(2)) * (60 if m.group(3).lower().startswith("hour") else 1)
+        return {"intent": "remind", "text": m.group(1), "minutes": minutes}
+    if re.fullmatch(r"(?:show |list |what are )?(?:my )?reminders?", low):
+        return {"intent": "reminders"}
+    m = re.match(r"(?:please )?(?:add|set|save)(?: a| my)? goal(?: to| of| :)?\s+(.+)", raw, re.I)
+    if m:
+        return {"intent": "goal", "text": m.group(1)}
+    if re.fullmatch(r"(?:show |list |what are )?(?:my )?goals?", low):
+        return {"intent": "goals"}
 
     # ----- status -----
     if re.search(r"\b(?:status|progress|is it (?:done|finished|ready)|are (?:you|we) done|how long|still (?:working|running))\b", low) and len(low) < 60:
@@ -541,6 +561,27 @@ def execute(intent: dict, toolbox, memory):
         notes = memory.texts()
         return ("Here is what I remember:\n" + "\n".join(f"- {n}" for n in notes)) if notes else \
             "I have no notes yet. Say \"remember that ...\" and I will keep it.", actions
+    if kind in ("remind", "reminders", "goal", "goals"):
+        box = toolbox._companion()
+        try:
+            if kind == "remind":
+                row = box.add_reminder(intent["text"], intent.get("minutes"))
+                actions.append("Saved a reminder")
+                return f"Okay, I will keep this reminder: \"{row['text']}\"", actions
+            if kind == "goal":
+                row = box.add_goal(intent["text"])
+                actions.append("Saved a goal")
+                return f"Saved your goal: \"{row['title']}\". Tell me small steps and I will tick them off.", actions
+        except ValueError as exc:
+            return str(exc), actions
+        if kind == "reminders":
+            rows = box.reminders()
+            return ("Your reminders:\n" + "\n".join(f"- {r['text']}" for r in rows)) if rows else \
+                "You have no reminders. Say \"remind me to ... in 30 minutes\".", actions
+        rows = box.goals()
+        return ("Your goals:\n" + "\n".join(f"- {g['title']}" for g in rows)) if rows else \
+            "You have no goals yet. Say \"add goal post 3 shorts this week\".", actions
+
     if kind == "forget":
         memory.clear()
         return "Done. I forgot everything I had noted.", actions

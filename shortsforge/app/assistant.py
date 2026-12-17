@@ -47,6 +47,7 @@ import urllib.request
 from pathlib import Path
 
 from .. import editor
+from . import companion as companion_skills
 from . import library
 from .localai import EYES, LocalAIError
 
@@ -323,6 +324,24 @@ TOOLS += [
           ["video", "description"]),
 ]
 
+# v0.31: personal-companion skills (offline, one local file). They never touch videos or clips.
+TOOLS += [
+    _tool("memory_search", "Search the notes you saved about the user by words. Use it before saying you do not remember.",
+          {"query": _STR}, ["query"]),
+    _tool("forget_note", "Forget ONE saved note: give words that appear in it. (To forget everything the user must ask clearly.)",
+          {"words": _STR}, ["words"]),
+    _tool("goal_add", "Save a goal of the user with optional small steps, e.g. 'post 3 shorts this week'.",
+          {"title": _STR, "steps": {"type": "array", "items": _STR}}, ["title"]),
+    _tool("goal_list", "Show the user's goals and their steps."),
+    _tool("goal_update", "Tick a step of a goal (step number from 1), mark a goal done, or remove it.",
+          {"goal": {"type": "string", "description": "Goal id or words from its title"}, "step": _INT,
+           "done": _BOOL, "remove": _BOOL}, ["goal"]),
+    _tool("reminder_add", "Save a reminder. minutes_from_now is optional (e.g. 30).",
+          {"text": _STR, "minutes_from_now": _NUM}, ["text"]),
+    _tool("reminder_list", "Show the user's open reminders."),
+    _tool("reminder_done", "Mark a reminder as finished.", {"which": {"type": "string", "description": "Id or words"}}, ["which"]),
+]
+
 # Offered only when you switch on web search in Settings.
 PAGE_TOOL = {"name": "read_page",
              "description": "Open ONE page from the web_search results to read more before answering.",
@@ -343,7 +362,7 @@ TOOLS.append({"name": "write_post_texts",
                   "style_note": {"type": "string", "description": "Optional wish, e.g. 'in Hindi'"}},
                   "required": ["project"]}})
 # Not allowed after reading web pages in the same message (a page could try to give orders).
-CHANGING_TOOLS = {"make_shorts", "trim_clip", "add_clip", "remember_note", "write_post_texts",
+CHANGING_TOOLS = {"forget_note", "goal_add", "goal_update", "reminder_add", "reminder_done", "make_shorts", "trim_clip", "add_clip", "remember_note", "write_post_texts",
                   "edit_clips", "delete_clip", "restore_clip", "delete_clips", "delete_project", "make_strip",
                   "strip_to_editor", "editor_set_outputs", "editor_sequence", "regenerate_titles", "clear_cache", "shot_to_editor", "set_look", "learn_kills", "set_options",
                   "open_folder", "find_scene", "save_to_pc", "combine_all", "set_settings",
@@ -898,6 +917,14 @@ class ToolBox:
         "get_transcript": lambda a, r: "Read the transcript",
         "search_all_transcripts": lambda a, r: f"Searched all videos for '{a.get('query', '')}'",
         "remember_note": lambda a, r: "Saved a note to memory",
+        "memory_search": lambda a, r: f"Searched my notes for '{a.get('query', '')}'",
+        "forget_note": lambda a, r: "Forgot a note" if "done" in r else "Found no such note",
+        "goal_add": lambda a, r: "Saved a goal" if "saved" in r else "Could not save the goal",
+        "goal_list": lambda a, r: "Looked at your goals",
+        "goal_update": lambda a, r: "Updated a goal" if "goal" in r else "Could not update the goal",
+        "reminder_add": lambda a, r: "Saved a reminder" if "saved" in r else "Could not save the reminder",
+        "reminder_list": lambda a, r: "Looked at your reminders",
+        "reminder_done": lambda a, r: "Finished a reminder" if "done" in r else "Could not find the reminder",
         "write_post_texts": lambda a, r: (f"Wrote titles and hashtags for {len(r.get('written', []))} "
                                           f"clip(s) of {a.get('project', '')}" if "written" in r
                                           else "Could not write titles"),
@@ -1148,6 +1175,43 @@ class ToolBox:
     def t_remember_note(self, text):
         return {"saved": self.state.memory.add(text)}
 
+    # ----- v0.31 companion skills (local file only) -----
+    def _companion(self):
+        c = getattr(self.state, "companion", None)
+        if c is None:                           # a state without one (tests, older code): make it next to the memory
+            c = companion_skills.Companion(Path(self.state.out_dir) / "_companion.json")
+            try:
+                self.state.companion = c
+            except AttributeError:
+                pass
+        return c
+
+    def t_memory_search(self, query):
+        hits = companion_skills.search_notes(self.state.memory.texts(), query)
+        return {"found": hits} if hits else {"found": [], "note": "Nothing saved matches."}
+
+    def t_forget_note(self, words):
+        removed = self.state.memory.forget(words)
+        return {"done": True, "removed": removed} if removed else {"error": "No saved note has all of those words."}
+
+    def t_goal_add(self, title, steps=None):
+        return {"saved": self._companion().add_goal(title, steps if isinstance(steps, list) else None)}
+
+    def t_goal_list(self):
+        return {"goals": self._companion().goals(include_done=True)}
+
+    def t_goal_update(self, goal, step=None, done=None, remove=False):
+        return {"goal": self._companion().update_goal(goal, step, done, bool(remove)), "removed": bool(remove)}
+
+    def t_reminder_add(self, text, minutes_from_now=None):
+        return {"saved": self._companion().add_reminder(text, minutes_from_now)}
+
+    def t_reminder_list(self):
+        return {"reminders": self._companion().reminders(), "due_now": [r["text"] for r in self._companion().due()]}
+
+    def t_reminder_done(self, which):
+        return {"done": self._companion().finish_reminder(which)}
+
     def t_get_transcript(self, project, start_seconds, end_seconds):
         sentences = self._words_sentences(self._project(project))
         lo, hi = float(start_seconds), float(end_seconds)
@@ -1310,6 +1374,11 @@ def _converse(settings, provider, cfg, history, user_text, toolbox):
                     + "\n".join(f"- {n}" for n in notes)) if notes else ""
     system = SYSTEM_PROMPT.format(name=settings.data.get("name", "Forge"), model=cfg["model"],
                                   memory=memory_block)
+    system += companion_skills.STYLE_BLOCK
+    try:
+        system += toolbox._companion().context_block()
+    except Exception:                           # the companion is a bonus: never block a chat because of it
+        pass
     system += f"\n\nToday's date is {time.strftime('%Y-%m-%d')}. If you are not sure of a fact, say so."
     past = [{"role": h["role"], "content": h["text"]} for h in history[-MAX_HISTORY:]
             if h.get("text") and h["role"] in ("user", "assistant")]
