@@ -801,8 +801,8 @@ class ToolBox:
     def t_editor_export(self):
         from . import edits
         timeline = self._draft().load()
-        if not timeline["segments"]:
-            return {"error": "The timeline is empty. Add a video first."}
+        if not (timeline["segments"] or timeline.get("overlays") or timeline.get("texts") or timeline.get("audio")):   # v0.32: no main video needed
+            return {"error": "The timeline is empty. Add a video, picture, text or sound first."}
         if self._busy():
             return {"error": "Another task is still running. Try again when it finishes."}
         if self.remote:

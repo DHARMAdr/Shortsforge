@@ -345,8 +345,9 @@ def clean(timeline: dict) -> dict:
             segments[-1].update({"speed": 1.0, "reverse": False})
         if segments[-1]["curve"]:
             segments[-1]["speed"] = 1.0                      # the curve decides the speed
-    if not segments:
-        raise ValueError("Add at least one video to the timeline.")
+    # v0.32: the timeline does NOT need a main video. If every video piece is gone (or the main row is hidden and empty)
+    # but other tracks hold pictures, copied videos, text or sound, the result is made from them over a black base.
+    # The blank length is worked out below, after the other tracks are cleaned.
     total = sum((s["end"] - s["start"]) / s["speed"] * extras.curve_factor(s["curve"])
                 for s in segments)
     if total > MAX_SECONDS:
@@ -382,7 +383,7 @@ def clean(timeline: dict) -> dict:
         music = {"path": str(raw["path"]), "volume": _num(raw.get("volume"), 0.4, 0.0, 2.0),
                  "start": _num(raw.get("start"), 0.0, 0.0, 1e6)}
     transition = timeline.get("transition") or {}
-    return {"aspect": _shape(timeline.get("aspect")),
+    plan = {"aspect": _shape(timeline.get("aspect")),
             "outputs": [clean_output(o) for o in (timeline.get("outputs") or [])[:MAX_OUTPUTS]],
             "end_at": _num(timeline.get("end_at"), 0.0, 0.0, 14400.0),     # v0.24: end marker moved by hand (0 = automatic)
             "fit": _choice(timeline.get("fit"), FITS, "crop"),
@@ -396,6 +397,14 @@ def clean(timeline: dict) -> dict:
             "fps": _pick_number(timeline.get("fps"), FRAME_RATES, FPS),
             "transition": {"type": _choice(transition.get("type"), TRANSITIONS, "none"),
                            "seconds": _num(transition.get("seconds"), 0.5, 0.1, 2.0)}}
+    if not segments:                                         # v0.32: no main video: a black base as long as the other tracks reach
+        reach = [o["end"] for o in plan["overlays"]] + [x["end"] for x in plan["texts"] if not x.get("fx")] \
+            + [a["end"] for a in plan["audio"] if a["end"] < layers.END - 1]
+        if not reach or max(reach) < 0.2:
+            raise ValueError("Add a video, a picture, a text or a sound to the timeline.")
+        plan["blank"] = min(MAX_SECONDS, max(reach))
+        plan["hide_main"] = True
+    return plan
 
 
 def segment_filter(seg: dict, width: int, height: int, fit: str, bar: str = "000000") -> str:
@@ -689,6 +698,12 @@ def render(timeline: dict, out_file, log=print, preview: bool = False, output=No
     work = Path(tempfile.mkdtemp(prefix="sf_edit_"))
     try:
         parts, lengths = [], []
+        if plan.get("blank"):                    # v0.32: no main video: one black piece as the base the other tracks sit on
+            blank = work / "part001.mp4"
+            _ffmpeg(["-f", "lavfi", "-i", f"color=c=black:s={width}x{height}:r={fps}", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                     "-t", f"{plan['blank']:.3f}", "-pix_fmt", "yuv420p", *_vcodec(16, "veryfast"), "-c:a", "aac", "-b:a", "192k", str(blank)],
+                    duration=plan["blank"])
+            parts.append(blank); lengths.append(ingest.probe(blank)["duration"])
         count = len(plan["segments"])
         total_in = sum(max(0.1, s["end"] - s["start"]) for s in plan["segments"]) or 1.0
         done_in = 0.0

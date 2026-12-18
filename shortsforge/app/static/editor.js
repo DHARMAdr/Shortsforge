@@ -314,7 +314,36 @@
   const activeAt = t => { const all = layout().filter(o => !o.s.disabled); return all.filter(o => t >= o.at - 0.001).pop() || all[0]; };
   // player extras: speed of the whole preview, volume / mute (applied on top of each clip's own volume)
   let speed = 1, vol = 1, muted = false;
+  // v0.32 PREVIEW LINK. WHY: the monitor must ALWAYS show what the timeline says. Three things used to break that link:
+  //   1) many seeks piled up on a long video (each click or drag set currentTime again before the last one finished);
+  //   2) one error while painting an effect stopped seek() half way, so the picture stayed on the old time;
+  //   3) a video that stalled or failed to load was never noticed.
+  // HOW: setTime() keeps only the NEWEST wanted time while the video is still seeking; seek() never lets one error
+  // escape; linkCheck() runs twice a second and repairs any difference between the red line and the picture.
+  // HOW TO IMPROVE: show a small "loading" mark on the monitor while video.seeking is true.
+  let wantTime = null, seekingSince = 0;
+  function setTime(t) {
+    if (video.seeking && Date.now() - seekingSince < 2500) { wantTime = t; return; }   // moving already: remember only the newest target
+    wantTime = null; seekingSince = Date.now();
+    try { video.currentTime = t; } catch (err) { /* the video is not ready yet: loadedmetadata sets it */ }
+  }
+  video.addEventListener('seeked', () => { if (wantTime !== null) { const t = wantTime; wantTime = null; seekingSince = Date.now(); try { video.currentTime = t; } catch (err) { /* ignore */ } } });
+  video.addEventListener('error', () => { video.dataset.path = ''; setTimeout(() => { try { if (!$('#view-editor').hidden) seek(now); } catch (err) { /* ignore */ } }, 300); });
   function seek(t) {
+    try { seekCore(t); } catch (err) {
+      console.error('preview seek', err);
+      now = Math.max(0, Math.min(t, resultEnd())); try { drawHead(); drawLayers(); } catch (err2) { /* ignore */ }
+    }
+  }
+  function linkCheck() {
+    if ($('#view-editor').hidden || showingResult || playing || document.hidden) return;
+    const o = activeAt(now); if (!o || now > mainLength() + 0.001) return;
+    const s = o.s, into = Math.min(o.len, Math.max(0, now - o.at)), rate = s.curve ? (s.end - s.start) / o.len : s.speed;
+    const want = s.freeze ? s.start : s.reverse ? s.end - into * rate : s.start + into * rate;
+    if (video.dataset.path !== s.source || (!video.seeking && Math.abs(video.currentTime - want) > 0.25)) seek(now);
+  }
+  setInterval(() => { try { linkCheck(); } catch (err) { /* never let the watchdog break the editor */ } }, 500);
+  function seekCore(t) {
     now = Math.max(0, Math.min(t, resultEnd()));
     if (!showingResult) {
       const o = activeAt(now), past = !!o && now > mainLength() + 0.001;      // past the end of the main video: black, pictures and sounds go on
@@ -326,8 +355,8 @@
         const want = s.freeze ? s.start : s.reverse ? s.end - into * rate : s.start + into * rate;
         if (video.dataset.path !== s.source) {
           video.dataset.path = s.source; video.src = fileUrl(s.source);
-          video.addEventListener('loadedmetadata', () => { video.currentTime = want; }, { once: true });
-        } else if (!playing || s.freeze || s.reverse || Math.abs(video.currentTime - want) > 0.3) video.currentTime = want;
+          video.addEventListener('loadedmetadata', () => { setTime(want); }, { once: true });
+        } else if (!playing || s.freeze || s.reverse || Math.abs(video.currentTime - want) > 0.3) setTime(want);
         const k = valueAt(s, into, { zoom: s.zoom, pan_x: s.pan_x, pan_y: s.pan_y });
         const fx = effectLook(s.effect, into, o.len, s.amount, false);                         // v0.24: every effect now shows in the preview, not only after export
         const fp = fxPreview(now);                                     // v0.25: Library clips on their own rows
@@ -560,16 +589,16 @@
       rows.push(`<div class="track k-${kindOf(T)}${T.locked ? ' locked' : ''}${T.hidden ? ' hid' : ''}" data-tr="${esc(T.id)}" style="height:${h}px">${html}</div>`);
       heads.push(headHtml(T, h));
     });
-    const zone = '<div class="track newzone" data-tr="__new__" style="height:34px"><span>Drop here to make a new row</span></div>';
+    const zone = '<div class="track newzone" data-tr="__new__" style="height:34px"><span>＋ Drop a clip here, or click, to make a new track</span></div>';
     // v0.25: the end marker. The yellow line stays; the words are gone. A small arrow in the ruler can be dragged to
     // make the result longer (empty space is added) or shorter. line.end_at = 0 means "automatic" (follow the content).
     const cEnd = contentEnd(), autoEnd = cEnd === null ? total() : cEnd, endAt = line.end_at > 0 ? line.end_at : autoEnd;
     const endMark = endAt > 0 ? `<div class="endmark${line.end_at > 0 ? ' manual' : ''}" style="left:${endAt * pps}px"><b class="endarrow" title="Drag left or right to shorten or lengthen the result. Double-click to follow the clips again."></b></div>` : '';
     tracks.innerHTML = `<div class="ruler">${ruler}</div>${mark}${endMark}` + rows.join('') + zone + '<div class="playhead"></div>';
-    $('#eHeads').innerHTML = '<div class="thspace" title="Timeline: the time scale to the right shows seconds and minutes. It stays in view while you scroll down."><b>Timeline</b></div>' + heads.join('') + '<div class="thead newzone" style="height:34px" aria-hidden="true"></div>';
+    $('#eHeads').innerHTML = '<div class="thspace" title="Timeline: the time scale to the right shows seconds and minutes. It stays in view while you scroll down."><b>Timeline</b></div>' + heads.join('') + '<div class="thead newzone" style="height:34px"><button type="button" class="newtrack" data-nt="1" title="Make a new empty track (video, sound or text). You can also drop a clip on the dashed bar next to this button.">＋ New track</button></div>';
     { const set = (id, t) => { const el = $(id); if (el) el.textContent = t; };
       set('#eMInfo', `${line.aspect} · ${line.resolution || 1080}p · ${line.fps || 30} fps`); }
-    $('#eTotal').textContent = line.segments.length ? `${round(resultEnd())} s` : 'The timeline is empty. Add a video.';
+    $('#eTotal').textContent = (line.segments.length || total() > 0) ? `${round(resultEnd())} s` : 'The timeline is empty. Add a video, picture, text or sound.';
     $('#eAspect').value = line.aspect; $('#eFit').value = line.fit; $('#eBar').value = line.bar_color || 'black'; $('#eBarBox').hidden = line.fit !== 'bars'; $('#eTrans').value = line.transition.type; $('#eTransSec').value = line.transition.seconds;
     $('#eRes').value = line.resolution; $('#eFps').value = line.fps;
     $('#eMusicName').textContent = line.music ? name(line.music.path) : 'No music';
@@ -662,6 +691,7 @@
   tracks.addEventListener('pointerdown', e => {
     const el = e.target.closest('.item');
     if (e.button === 2) return;                  // right-click opens the menu (see "right-click menu" below)
+    { const z = e.target.closest('.newzone'); if (z && e.button === 0) { e.preventDefault(); newTrackMenu(z); return; } }   // v0.32: the dashed bar: a click makes a track (a drop is handled when a clip is dragged onto it)
     if (e.target.closest('.endarrow')) { endDrag(e); return; }
     if (!el) { emptyDown(e); return; }           // ruler: move the playhead. Empty space: click clears, drag draws a selection box.
     e.preventDefault();
@@ -701,6 +731,7 @@
       const d = (ev.clientX - x0) / pps;
       if (!moved && Math.abs(ev.clientX - x0) < 4 && Math.abs(ev.clientY - y0) < 4) return;
       moved = true; const wrap = document.querySelector('.tlwrap'); if (wrap) wrap.classList.add('dragging');
+      { const ws = document.getElementById('view-editor'); if (ws) { if (ev.clientY > innerHeight - 110) ws.scrollTop += 14; else if (ev.clientY < 110) ws.scrollTop -= 14; } }   // v0.32: the bar at the bottom stays reachable
       if (k === 'v') {
         if (edge) {                              // trim a main piece
           if (item.freeze) item.freeze = round(Math.min(30, Math.max(0.2, orig.freeze + (edge.className === 'r' ? d : -d))));
@@ -990,6 +1021,22 @@
     if (key === '_') key = '-';
     return (e.ctrlKey || e.metaKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey && !['=', '-'].includes(key) ? 'Shift+' : '') + key;
   };
+  // v0.32 ROOT CAUSE of "the shortcuts stop until I click the preview": a drop-down, a number box or a button kept the
+  // keyboard focus after you used it, and every shortcut was (correctly) ignored while a box "was being typed in".
+  // Clicking the preview worked only because a video is not focusable, so the focus fell back to the page.
+  // FIX: (1) a pick in a drop-down gives the focus back at once, (2) Enter / Escape end a typed value,
+  // (3) a click on anything that is not a box releases a box that still holds the focus.
+  document.addEventListener('change', e => { if (e.target.matches && e.target.matches('select') && e.target.closest('#view-editor')) e.target.blur(); });
+  document.addEventListener('keydown', e => {
+    if (!(e.target.matches && e.target.matches('input:not([type=range]):not([type=checkbox]):not([type=radio]), select')) || !e.target.closest('#view-editor')) return;
+    if (e.key === 'Enter' || e.key === 'Escape') { const box = e.target; if (box.tagName !== 'SELECT' || e.key === 'Escape') setTimeout(() => box.blur(), 0); }   // after the box has used the key
+  }, true);   // capture: some boxes stop the key from travelling further
+  document.addEventListener('pointerdown', e => {
+    const a = document.activeElement; if (!a || a === document.body || $('#view-editor').hidden) return;
+    if (!a.matches('input:not([type=range]):not([type=checkbox]):not([type=radio]), textarea, select, button, [contenteditable]')) return;
+    if (e.target.closest('input, textarea, select, dialog, .tmenu, .dock, [contenteditable]')) return;   // going to another box: leave it alone
+    a.blur();
+  }, true);
   addEventListener('keydown', e => {
     if ($('#view-editor').hidden || $('#eHelp').open || document.querySelector('dialog[open]')) return;
     // WHY: only boxes you TYPE in may keep the keys. Before, a focused slider or tick box (zoom, volume, "Safe margins")
@@ -1165,6 +1212,14 @@
     SF.toast(mode === 'collapse' ? 'Gaps closed. Undo (Ctrl+Z) brings them back.' : 'Gaps added. Undo (Ctrl+Z) brings them back.');
   }
   { const c = $('#eCollapse'), x = $('#eExpand'); if (c) c.addEventListener('click', () => reshape('collapse')); if (x) x.addEventListener('click', () => reshape('expand')); }
+  // v0.32: the "New track" button (left, at the end of the tracks) and the dashed bar next to it. WHY: after the first copy
+  // the bar only reacted to a drop that had to be dropped exactly on it, and a click did nothing. Now a click makes an empty
+  // track at once (a small menu asks which kind), and a drop on the bar still makes the track AND puts the clip in it.
+  function newTrackMenu(anchor) {
+    const m = popup(anchor, `<button type="button" data-m="v" role="menuitem">${ic('video')} Video track (V2, V3 ...)</button><button type="button" data-m="a" role="menuitem">${ic('music')} Sound track (A1, A2 ...)</button><button type="button" data-m="t" role="menuitem">${ic('type')} Text track (T1, T2 ...)</button>`);
+    m.addEventListener('click', ev => { const b = ev.target.closest('button[data-m]'); if (!b) return; closeMenu(); if (line.tracks.length >= MAX_TRACKS) return SF.toast('That is a lot of tracks (200). Delete one you do not use.'); edit(() => { activeTrack = newTrack(b.dataset.m, 'end').id; }); SF.toast('New empty track added at the bottom. It is chosen: new things go there.'); });
+  }
+  heads.addEventListener('click', e => { const b = e.target.closest('[data-nt]'); if (b) { e.stopPropagation(); newTrackMenu(b); } }, true);
   heads.addEventListener('click', e => {
     const head = e.target.closest('.thead'); if (!head || e.target.closest('input')) return;
     const T = trk(head.dataset.tr), b = e.target.closest('[data-ta]');
@@ -2580,7 +2635,7 @@
 
   async function open() {
     if (!choices) {
-      const got = await SF.api('/api/editor');
+      let got; try { got = await SF.api('/api/editor'); } catch (err) { setTimeout(() => open().catch(() => 0), 3000); throw err; }   // v0.32: try again by itself
       const fill = (id, list) => { $(id).innerHTML = list.map(v => `<option>${esc(v)}</option>`).join(''); };
       fill('#eTrans', got.transitions); fill('#eAspect', got.aspects);
       $('#eSticker').innerHTML = '<option value="">Add sticker...</option>' + got.stickers.map(v => `<option>${esc(v)}</option>`).join('');
