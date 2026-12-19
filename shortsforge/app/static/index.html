@@ -1222,6 +1222,41 @@
   input[type=checkbox], input[type=radio] { width: 16px !important; height: 16px !important; margin: 0 !important; flex: none; vertical-align: middle; accent-color: var(--accent, #8d78f6); }
   label:has(> input[type=checkbox]), label:has(> input[type=radio]), label.check { display: inline-flex !important; align-items: center !important; gap: 8px; line-height: 1.3; }
 </style>
+<style id="v032-dockbuttons">
+/* v0.32: Forge dock buttons. WHY: you asked for borderless mic + send arrow, side by side, with a smaller icon.
+   HOW: no border, no round blue ball, no shadow; the mic sits right next to the arrow; "live" = mic is ON (stays on). */
+.dock #dockForm .mic, .dock #dockForm button[type=submit], .dock.mini .mic, .dock.mini #dockForm button[type=submit] {
+  border: 0 !important; box-shadow: none !important; background: transparent !important; color: var(--ink, inherit);
+  width: 30px !important; min-width: 30px !important; height: 30px !important; padding: 0 !important; border-radius: 8px; order: 0; animation: none; }
+.dock #dockForm .mic svg, .dock #dockForm button[type=submit] svg { width: 17px !important; height: 17px !important; }
+.dock #dockForm button[type=submit] { color: var(--leader, #2a7); }
+.dock #dockForm .mic:hover, .dock #dockForm button[type=submit]:hover { background: color-mix(in srgb, currentColor 12%, transparent) !important; }
+.dock #dockForm .mic + button[type=submit] { margin-left: -6px; }          /* mic touches the arrow */
+.dock #dockForm button[type=submit] { font-size: 0; gap: 0; }               /* icon only: the word "Send" stays for screen readers via aria-label */
+.mic.live { color: var(--kill, #d33) !important; background: color-mix(in srgb, var(--kill, #d33) 16%, transparent) !important; }
+.mic.live svg { animation: micglow 1.4s ease-in-out infinite; }
+@keyframes micglow { 50% { opacity: .45; } }
+#view-ask .composer .mic { border: 0 !important; box-shadow: none !important; background: transparent !important; width: 34px; min-width: 34px; height: 34px; }
+#view-ask .composer .mic svg { width: 18px; height: 18px; }
+@media (prefers-reduced-motion: reduce) { .mic.live svg { animation: none; } }
+</style>
+<style id="v032-askthemes">
+/* v0.32 Ask Forge themes. ONLY #view-ask is touched, so no other tab changes. Picked with the small box next to "New chat".
+   Jarvis = cyan HUD (from OpenJarvis/OpenUltron light-dark cyan), Ultron = red glowing orb. Both Apache-2.0 ideas, own CSS. */
+.askstyle { margin-left: 6px; display: inline-flex; align-items: center; }
+.askstyle select { height: 30px; min-height: 30px; padding: 0 28px 0 10px; font-size: 12px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+#view-ask[data-theme="jarvis"], #view-ask[data-theme="ultron"] { --ask-acc: #22d3ee; position: relative; border-radius: 14px; background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--ask-acc) 14%, transparent), transparent 60%), #05090f; color: #d8f4fb; padding: 10px; }
+#view-ask[data-theme="ultron"] { --ask-acc: #ef4444; background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--ask-acc) 18%, transparent), transparent 60%), #0b0506; color: #fbe0e0; }
+#view-ask[data-theme] .chatbar::before { content: ""; width: 22px; height: 22px; border-radius: 50%; margin-right: 8px; flex: none;
+  background: radial-gradient(circle at 35% 30%, #fff 0, var(--ask-acc) 35%, transparent 72%); box-shadow: 0 0 16px var(--ask-acc), 0 0 34px color-mix(in srgb, var(--ask-acc) 50%, transparent); animation: orb 3s ease-in-out infinite; }
+#view-ask[data-theme] .bubble { border: 1px solid color-mix(in srgb, var(--ask-acc) 40%, transparent); background: color-mix(in srgb, var(--ask-acc) 8%, #000); color: inherit; }
+#view-ask[data-theme] .msg.user .bubble { background: color-mix(in srgb, var(--ask-acc) 22%, #000); }
+#view-ask[data-theme] #chatInput, #view-ask[data-theme] .askstyle select { background: #000a; color: inherit; border-color: color-mix(in srgb, var(--ask-acc) 55%, transparent); }
+#view-ask[data-theme] button.primary { background: var(--ask-acc); color: #001; border: 0; }
+@keyframes orb { 50% { transform: scale(1.18); opacity: .8; } }
+@media (prefers-reduced-motion: reduce) { #view-ask[data-theme] .chatbar::before { animation: none; } }
+</style>
 </head>
 <body>
 <div id="winbar" aria-label="Window">
@@ -1761,6 +1796,8 @@
         <h1 class="askname">Ask Forge</h1>
         <button type="button" id="histToggle" class="quiet" aria-pressed="false" title="Hide or show the messages above the text box">Hide history</button>
         <button type="button" id="clearChat" class="quiet">New chat</button>
+        <label class="askstyle" title="Look and voice of the Ask Forge tab only. Classic is the normal look; Jarvis and Ultron come from the OpenJarvis and OpenUltron projects."><span class="sr">Ask Forge style</span>
+          <select id="askTheme" aria-label="Ask Forge style"><option value="classic">Classic</option><option value="jarvis">Jarvis (cyan)</option><option value="ultron">Ultron (red)</option></select></label>
       </div>
       <div id="setupBanner" class="banner" hidden style="margin:12px 24px 0">
         Video commands work now. To chat about anything else, connect an AI. <button type="button" class="open-settings">Connect an AI</button>
@@ -1938,8 +1975,8 @@
   <div class="hist" id="dockHist" hidden aria-label="Earlier messages"></div>
   <div class="reply" id="dockReply" hidden title="Open the full chat"></div>
   <form id="dockForm" autocomplete="off">
-    <button type="button" class="mic quiet" id="dockMic" data-icon="mic" aria-label="Speak a command" title="Speak a command"></button>
     <input type="text" id="dockInput" placeholder="Tell Forge what to do, by typing or speaking. Example: cut 2 to 6 minutes" aria-label="Command for Forge" maxlength="4000">
+    <button type="button" class="mic quiet" id="dockMic" data-icon="mic" aria-label="Turn the microphone on or off (it stays on until you click it again)" title="Microphone: click to turn on, click again to turn off"></button>
     <button type="submit" class="primary ico" data-icon="send" aria-label="Send to Forge" title="Send (Enter)">Send</button>
     <button type="button" class="quiet fold" id="dockFold" data-icon="chevron-right" aria-label="Collapse the command bar to just the microphone" title="Collapse (the microphone keeps working)"></button>
   </form>
@@ -2971,7 +3008,7 @@
     wait.className = 'msg ai'; wait.innerHTML = '<div class="bubble"><span class="typing"><i></i><i></i><i></i></span></div>';
     $('#msgs').appendChild(wait); scrollDown();
     try {
-      const r = await api('/api/chat', { text, context: window.SF.context() });
+      const r = await api('/api/chat', { text, context: window.SF.context(), persona: window.SF.persona() });
       wait.remove();
       const box = addMsg('assistant', r.reply, { ...r, user: text });
       (r.ui || []).forEach(runUi);
@@ -3447,5 +3484,17 @@
 })();
 </script>
 <!--EXTRA-SCRIPTS-->
+<script>
+/* v0.32: Ask Forge style box. Saves the choice, sets data-theme on #view-ask only, and tells the server which tone to use. */
+(() => {
+  const box = document.getElementById('askTheme'), view = document.getElementById('view-ask');
+  const get = () => { try { return localStorage.getItem('sf-asktheme') || 'classic'; } catch (e) { return 'classic'; } };
+  const apply = v => { if (v === 'classic') view.removeAttribute('data-theme'); else view.setAttribute('data-theme', v); box.value = v; };
+  apply(get());
+  box.addEventListener('change', () => { try { localStorage.setItem('sf-asktheme', box.value); } catch (e) {} apply(box.value); });
+  window.SF = window.SF || {};
+  window.SF.persona = () => { const v = get(); return v === 'classic' ? 'friendly' : v; };
+})();
+</script>
 </body>
 </html>

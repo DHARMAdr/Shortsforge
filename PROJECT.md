@@ -4,7 +4,7 @@
 > To continue later, give this file and the repo https://github.com/DHARMAdr/Shortsforge to Claude (see Part 7).
 > (The same files also live in https://github.com/DHARMAdr/Video-Ai, the earlier repo. Shortsforge is the copy that has v0.19 and later.)
 
-Current version: **0.28.0** (effect strength, true cross-fade and real sharpen/glow/colour-shift previews, folding Library, one-row transport; on top of v0.27 layout) | Last updated: **2026-12-14**
+Current version: **0.32.0** (effect strength, true cross-fade and real sharpen/glow/colour-shift previews, folding Library, one-row transport; on top of v0.27 layout) | Last updated: **2026-12-14**
 
 **Contents:** 1 Overview - 2 Project plan - 3 User guide - 4 How it is built - 5 Test status - 6 History - 7 Resume prompt
 
@@ -1193,6 +1193,18 @@ becomes one clip (the WASTED clip's 14 s lead-up covers it).
 - SECURITY (server.py): CSP + X-Frame-Options + Referrer-Policy + CORP + Permissions-Policy (microphone still allowed) on every reply; CSRF/Origin check on POST; per-IP wrong-key rate limit (8 tries / 60 s then blocked); suspicious events logged to `<out>/_security.log` (never the token). Already good in the audit: random per-start token + `compare_digest`, Host check (DNS rebinding), LAN door only for private hosts, path confinement, upload extension allow-list + 20 GB cap, 2 MB JSON cap, API keys masked and the settings file chmod 600. `pip-audit`: no known vulnerable dependencies. Git history (18 commits) scanned: no real secrets, so nothing to revoke. NOT APPLICABLE to this local app: HTTPS, passwords/hashing, password-reset links, SQL/parameterized queries (no database), admin routes, cookies/sessions, server-side price checks.
 - TESTED: tests/test_v031.py (14 tests: companion, router, security headers, CSRF, rate limit, upload names, script order); Playwright over all tabs with no console/CSP errors; 65 shortcuts pressed with no page errors. The video-render tests (test_core, test_app, test_picture, test_game, test_editor, test_teach, test_find, test_v025_timeline, test_v028_effect_amount) time out in this sandbox at 200 s when run in parallel, BUT the original v0.30.0 code fails the exact same ones, so they are slow-machine timeouts, not regressions. All other test files pass.
 - NOT TESTED: a real Windows window, installer, real Qwen model chat, the security log on a real LAN.
+**v0.32.0 (2026-12-19, editor link + no-main-track export + Forge multi-command, always-on mic, personas, Ask themes)**
+- CLIP ALGORITHM NOT TOUCHED: `git diff main --stat` lists only editor.js, index.html, voice.js, router.py, server.py, assistant.py, editor.py (export of an empty main track), new personas.py, tests/test_v032.py, this file, `__version__`.
+- EDITOR (editor.js): monitor/timeline link (`setTime` keeps only the newest wanted time, `linkCheck` every 0.5 s re-seeks if the monitor disagrees); ROOT CAUSE of "shortcuts only work after clicking the video": a dropdown/box/button kept keyboard focus - now blurred after change, Enter, Escape and any click elsewhere; new-track bar + "+ New track" button (Video/Sound/Text) + auto-scroll while dragging; empty-timeline message; toolbar buttons show text labels again (Add picture, Video on top, Text, Sound, Voice, Captions).
+- EDITOR (index.html CSS): laptop layout (1366x768) so the timeline and Properties panel are visible (Properties used to be ~70 px high = "looks empty"); ONE look for every dropdown, box, checkbox (padding, chevron, 16 px checkboxes) - includes Settings dialog (not visually checked).
+- EXPORT (editor.py + assistant.py): a timeline with NO main video (hidden/deleted main, a V2 piece, text or sound only) now exports - a black base of the right length is made (`plan["blank"]`).
+- FORGE (router.py, server.py): `split_commands` / `parse_many` / `execute_many` run several commands in order ("open the editor and then go to clips"); a message is split only when EVERY piece is a known command; "show/open/go to/take me to ... tab" incl. Find, Ask Forge, Activity ("show clips" still lists clips).
+- VOICE (voice.js): hands-free mic - one click = ON until clicked OFF, across all tabs, restarts after each command, waits while Forge speaks; read-aloud now ON by default (text still shown).
+- DOCK: mic and send arrow borderless, smaller, side by side.
+- MERGE FROM OpenUltron + OpenJarvis (Apache-2.0, ideas re-implemented, no code copied; both are online/model heavy): new `personas.py` - tone styles Friendly/Jarvis/Ultron/Neutral (the "humanify" idea: short spoken-style answers, no markdown when read aloud) added to the AI prompt and lightly to offline replies; offline skill recipes (daily digest, plan my day, todo from notes). Ask Forge tab ONLY: Classic / Jarvis (cyan) / Ultron (red orb) chosen with the box next to "New chat" (scoped to `#view-ask`).
+- Other skills of those repos (translate, pdf-summarize, code-lint, security-scan ...) need an AI model or files and were NOT ported.
+- TESTED: tests/test_v032.py; Playwright: seek on a 10-min video, Space/Ctrl+B/Q/W, 7 Properties tabs, new-track bar (3 repeats), export with hidden/no main, ask theme switch, mic stays on across tabs and turns off with a click (stubbed speech engine), no console errors.
+- NOT TESTED (be honest): a real Windows window / WebView2, the real microphone and speech voices, a real Qwen/AI chat with the personas, Settings dialog look, the exact "ruler click leaves old time" bug (could not reproduce, fixed defensively).
 *(Add a new line here every time something changes.)*
 
 ---

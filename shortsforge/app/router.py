@@ -311,14 +311,27 @@ def parse(text: str):
     if re.fullmatch(r"(?:show |list |what are )?(?:my )?goals?", low):
         return {"intent": "goals"}
 
+    # ----- v0.32 offline skill recipes (daily digest, plan my day, todo from notes) -----
+    from . import personas
+    skill = personas.skill_from_text(low)
+    if skill and len(low) < 80:
+        return {"intent": "skill", "skill": skill}
+
     # ----- status -----
     if re.search(r"\b(?:status|progress|is it (?:done|finished|ready)|are (?:you|we) done|how long|still (?:working|running))\b", low) and len(low) < 60:
         return {"intent": "status"}
 
     # ----- open a screen / theme -----
-    m = re.fullmatch(r"(?:please )?(?:open|go to|switch to)(?: the| my)? (create|clips|find|teach|editor|settings|activity)(?: screen| tab| page)?", low)
-    if m:
-        return {"intent": "screen", "screen": m.group(1)}
+    # v0.32: wider wording. "show / open / go to / take me to / switch to the Find tab", and the Ask Forge tab too.
+    #        WHY: "show the find tab" and "open the editor tab" used to be missed or read as "open project".
+    m = re.fullmatch(r"(?:please |can you |could you )?(?:open|go to|go back to|switch to|show(?: me)?|take me to|bring up|jump to|navigate to)"
+                     r"(?: the| my)? (create|clips?|find|teach|editor|edit|settings|activity|ask(?: forge)?|chat|forge)(?: screen| tab| page| section| view)?", low)
+    # "show clips" (no word "tab/screen/page") keeps its old meaning: list my clips.
+    if m and not (re.match(r"(?:please )?(?:show(?: me)?|bring up)\b", low) and not re.search(r"\b(?:tab|screen|page|section|view)$", low)
+                  and m.group(1) in ("clip", "clips", "create", "find", "activity")):
+        word = m.group(1)
+        word = {"clip": "clips", "edit": "editor", "chat": "ask", "forge": "ask", "ask forge": "ask"}.get(word, word)
+        return {"intent": "screen", "screen": word}
     m = re.fullmatch(r"(?:please )?(?:switch to|turn on|use|set)?\s*(dark|light) (?:mode|theme)", low)
     if m:
         return {"intent": "theme", "theme": m.group(1)}
@@ -533,6 +546,56 @@ def _clip_lines(clips):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# v0.32: SEVERAL COMMANDS IN ONE MESSAGE ("open the editor and then go to clips")
+# WHY: parse() reads one command. A message with two was read as one odd command ("open project Edits").
+# HOW: cut the message at words like "and then", "then", "after that", ";" (always a split), or at a plain "and" / ","
+#      (a split only when EVERY piece is a command we know). If any piece is not understood we do NOT split, so a
+#      normal sentence is never torn apart.
+# TO IMPROVE: add more joining words to _SEQ_WORDS.
+# ---------------------------------------------------------------------------------------------------------------
+_SEQ_WORDS = re.compile(r"\s*(?:[,;]\s*)?\b(?:and then|and after that|after that|afterwards|and next|then|next|and also|also)\b\s*|\s*;\s*", re.I)
+_SOFT_WORDS = re.compile(r"\s*(?:,\s*and|,|\band\b)\s+", re.I)
+
+
+def split_commands(text: str):
+    """Return a list of command parts (2 or more) when the message holds several known commands, else None."""
+    raw = " ".join(str(text or "").split())
+    if len(raw) < 6 or len(raw) > 600:
+        return None
+    for splitter in (_SEQ_WORDS, _SOFT_WORDS):
+        parts = [p.strip(" ,.;!?") for p in splitter.split(raw)]
+        parts = [p for p in parts if p]
+        if len(parts) < 2 or len(parts) > 6:
+            continue
+        if all(parse(p) is not None for p in parts):
+            return parts
+    return None
+
+
+def parse_many(text: str):
+    """Return a list of intents (one or more), or None when nothing is understood.
+    A clear "then" sentence is split first; a plain sentence is read whole first."""
+    # Try splitting first: it only succeeds when EVERY piece is a known command, so a normal sentence is safe.
+    parts = split_commands(text)
+    if parts is None:
+        whole = parse(text)
+        return [whole] if whole is not None else None
+    if parts is None:
+        return None
+    return [parse(p) for p in parts]
+
+
+def execute_many(intents, toolbox, memory):
+    """Run several intents in order. Joins the replies; stops after a part that fails to start."""
+    replies, actions = [], []
+    for number, intent in enumerate(intents, 1):
+        reply, acts = execute(intent, toolbox, memory)
+        actions.extend(acts)
+        replies.append(f"{number}. {reply}" if len(intents) > 1 else reply)
+    return "\n".join(replies), actions
+
+
 def execute(intent: dict, toolbox, memory):
     """Run an intent. Returns (reply_text, [action labels])."""
     actions = []
@@ -550,6 +613,10 @@ def execute(intent: dict, toolbox, memory):
                  "vertical": "upright", "horizontal": "lying flat"}
         actions.append("Changed the layout")
         return f"Done: the {intent['name']} panel is now {words[intent['op']]}. (Layout only; nothing in your project changed.)", actions
+
+    if kind == "skill":
+        from . import personas
+        return personas.run_skill(intent["skill"], toolbox._companion(), toolbox.state.memory.texts()), actions
 
     if kind == "help":
         return HELP_TEXT, actions

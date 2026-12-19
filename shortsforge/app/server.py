@@ -139,6 +139,7 @@ class AppState:
         self.companion = Companion(self.out_dir / "_companion.json")   # goals + reminders (offline, local file)
         self.feedback_file = self.out_dir / "_feedback.jsonl"
         self.ui_keys = []                         # the editor's current keyboard shortcuts (sent by the window)
+        self.persona = "friendly"                 # v0.32: tone chosen in the Ask tab
         self.context = {}                         # what is on screen: view, video, marked range (sent with each chat)
 
 
@@ -1461,23 +1462,26 @@ def make_server(state: AppState, port: int = 0, lan: bool = False) -> ThreadingH
                 return self._fail(409, "The assistant is still answering the last message.")
             try:
                 state.context = clean_context(payload.get("context"))
+                from . import personas
+                state.persona = personas.clean_persona(payload.get("persona"))   # v0.32: tone chosen in the Ask tab
                 history = load_chat(state)
                 toolbox = ToolBox(state, remote=lan)
-                intent = router.parse(text)
+                intent = router.parse_many(text)           # v0.32: one command, or several ("...and then...")
                 understood = ""
                 if intent is None:                          # polite wording or typos: try cleaned-up versions
                     from . import fuzzy
                     for variant in fuzzy.variants(text):
-                        intent = router.parse(variant)
+                        intent = router.parse_many(variant)
                         if intent is not None:
                             understood = variant
                             break
                 via = "rules"                              # answered by built-in rules, no AI needed
                 try:
                     if intent is not None:
-                        reply, actions = router.execute(intent, toolbox, state.memory)
+                        reply, actions = router.execute_many(intent, toolbox, state.memory)
                         if understood:
                             reply = f'(I read that as "{understood}".)\n' + reply
+                        reply = personas.flavor(state.persona, reply)
                     elif not state.settings.configured():
                         reply, actions = NO_AI_REPLY + _log_gap(state, text), []
                     else:
