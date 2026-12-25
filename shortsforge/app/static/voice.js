@@ -22,8 +22,7 @@
     clearTimeout(again);
     again = setTimeout(() => {
       if (!hands || live || recorder) return;
-      if (window.speechSynthesis && speechSynthesis.speaking) return listenAgain();
-      start();
+      start();                                              // v0.33: listen even while Forge talks
     }, 500);
   };
   mics.forEach(m => { m.hidden = false; });
@@ -56,7 +55,13 @@
     live.onresult = e => {
       let interim = '';
       for (let i = e.resultIndex; i < e.results.length; i++) { const r = e.results[i]; if (r.isFinal) finalText += r[0].transcript; else interim += r[0].transcript; }
-      input.value = base + finalText + interim; input.dispatchEvent(new Event('input'));
+      const heard = finalText + interim;
+      if (talking()) {                                        // v0.33: you spoke over Forge
+        if (SFSpeech.isEcho(heard, spoken)) { finalText = ''; return; }   // it only heard itself
+        if (heard.trim().split(/\s+/).length >= 2 || SFSpeech.isStop(heard)) hush();
+        else return;
+      }
+      input.value = base + heard; input.dispatchEvent(new Event('input'));
     };
     live.onerror = e => {
       if (hands && (e.error === 'no-speech' || e.error === 'aborted' || e.error === 'network')) return;   // quiet moment: onend restarts it
@@ -73,6 +78,12 @@
     return true;
   }
 
+  // v0.33: what Forge is saying now (to ignore its own voice) and a way to make it quiet.
+  let spoken = '';
+  const talking = () => !!(window.speechSynthesis && speechSynthesis.speaking);
+  const hush = () => { if (window.speechSynthesis) speechSynthesis.cancel(); };
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') hush(); });
+
   function stop() { if (live) { live.stop(); return; } if (recorder && recorder.state !== 'inactive') recorder.stop(); }
 
   async function start() {
@@ -86,7 +97,6 @@
       say(e.name === 'NotFoundError' ? 'No microphone was found.' : 'Microphone blocked. Press Allow when asked, and check Windows Settings > Privacy > Microphone.');
       return;
     }
-    if (window.speechSynthesis) speechSynthesis.cancel();
     const chunks = [];
     recorder = new MediaRecorder(stream);
     recorder.ondataavailable = e => chunks.push(e.data);
@@ -99,6 +109,8 @@
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || res.statusText);
         if (!data.text) { say(hands ? 'Mic is ON.' : 'I did not catch any words. Try again, a bit closer to the microphone.'); if (hands) listenAgain(); return; }
+        if (talking() && SFSpeech.isEcho(data.text, spoken)) { if (hands) listenAgain(); return; }
+        hush();
         say('');
         const input = target();
         input.value = (input.value ? input.value + ' ' : '') + data.text;
@@ -115,10 +127,16 @@
     const meter = audio.createAnalyser(); meter.fftSize = 1024;
     audio.createMediaStreamSource(stream).connect(meter);
     const samples = new Float32Array(meter.fftSize);
-    let spoke = false, quiet = 0, total = 0;
+    let spoke = false, quiet = 0, total = 0, loud = 0;
     timer = setInterval(() => {
       meter.getFloatTimeDomainData(samples);
       const level = Math.sqrt(samples.reduce((s, x) => s + x * x, 0) / samples.length);
+      // v0.33 BARGE-IN: while Forge talks, only a clearly louder, longer sound (you) counts and stops it.
+      if (talking()) {
+        loud = level > 0.07 ? loud + 1 : 0;
+        if (loud < 2) return;
+        hush(); spoke = true;
+      }
       if (level > 0.025) { spoke = true; quiet = 0; } else quiet += 0.2;
       total += 0.2;
       if ((spoke && quiet > 2) || total > 60) stop();
@@ -133,6 +151,7 @@
   addEventListener('sf:reply', e => {
     if (!$('#vSpeak').checked || !window.speechSynthesis) return;
     speechSynthesis.cancel();
-    speechSynthesis.speak(new SpeechSynthesisUtterance(String(e.detail).replace(/[*_`#]/g, '').slice(0, 500)));
+    spoken = SFSpeech.shortSpoken(e.detail);                 // v0.33: only the main point is read
+    speechSynthesis.speak(new SpeechSynthesisUtterance(spoken));
   });
 })();

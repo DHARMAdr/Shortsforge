@@ -34,6 +34,7 @@ from pathlib import Path
 from .. import ingest
 from ..find import query as find_query
 from . import library
+from . import uiwords
 from .assistant import mmss
 
 NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
@@ -266,6 +267,11 @@ def parse(text: str):
     low = raw.lower().strip(" .!?")
     if not low:
         return None
+
+    # ----- v0.33: moving around the app (screens, window buttons, menus), with natural wording -----
+    moving = uiwords.request(low)
+    if moving:
+        return moving
 
     # ----- v0.24: panel layout ("make the library small", "close the timelines panel", "put the settings upright") -----
     # WHY: Forge could not resize a panel. Panels live in the browser page, so this only returns a small instruction
@@ -606,6 +612,18 @@ def execute(intent: dict, toolbox, memory):
         return result
 
     kind = intent["intent"]
+
+    if kind == "window":                           # v0.33: the page presses its own window button
+        if getattr(toolbox, "remote", False):
+            return "The window can only be controlled on the computer.", actions
+        toolbox.ui.append({"do": "window", "action": intent["action"]})
+        words = {"max": "Maximising or restoring", "min": "Minimising", "close": "Closing"}
+        return f"{words[intent['action']]} the window.", actions
+
+    if kind == "press":                            # v0.33: the page finds the button and tells you if it cannot
+        toolbox.ui.append({"do": "press", "label": intent["label"], "menu": intent["menu"]})
+        what = intent["label"] or f"the {intent['menu']} menu"
+        return f"Trying {what}.", actions
 
     if kind == "panel":
         toolbox.ui.append({"do": "panel", "name": intent["name"], "op": intent["op"]})

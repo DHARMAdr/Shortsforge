@@ -1487,6 +1487,8 @@ def make_server(state: AppState, port: int = 0, lan: bool = False) -> ThreadingH
                     else:
                         via = "ai"
                         reply, actions = ask(state.settings, history, text, toolbox)
+                        from . import uiwords
+                        reply = uiwords.honest(reply, toolbox.ui)     # v0.33: never claim a change that did not happen
                 except AssistantError as exc:
                     # Keep the failed turn in the saved chat too, so every screen (the Ask Forge tab, the
                     # editor bar, the phone) shows the same conversation, errors included.

@@ -1257,6 +1257,31 @@
 @keyframes orb { 50% { transform: scale(1.18); opacity: .8; } }
 @media (prefers-reduced-motion: reduce) { #view-ask[data-theme] .chatbar::before { animation: none; } }
 </style>
+<style>
+  /* v0.33 PAGE LAYOUT (Create, Find, Teach, Clips, Activity).
+     WHY: these pages were one narrow column with large empty sides, and the command bar covered their content.
+     HOW: wide pages, left-aligned titles, each step in its own card, two columns when the window is wide enough,
+          and the scrolling area stops above the command bar. The Editor and Ask Forge pages are not changed here.
+     HOW TO IMPROVE: let the user drag the split between the two columns. */
+  #view-create, #view-find, #view-teach, #view-clips, #view-activity { max-width: 1240px; margin: 0; text-align: left; container-type: inline-size; }
+  #view-create h1, #view-find h1, #view-teach h1, #view-clips h1, #view-activity h1,
+  #view-create .lead, #view-find .lead, #view-teach .lead, #view-clips .lead { text-align: left; margin-left: 0; }
+  #view-create .create, #view-find .create { max-width: none; grid-template-columns: minmax(0, 1fr); align-items: start; }
+  #view-create .create > section, #view-find .create > section, #view-teach .create > section, #view-teach > .packsec {
+    background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; padding: 16px; margin: 0; min-width: 0; }
+  #view-create .create h2, #view-find .create h2, #view-teach h2 { margin-top: 0; text-align: left; }
+  #view-teach > .packsec { margin-bottom: 18px; }
+  #view-teach .create { max-width: none; }
+  #view-teach input[type=text] { min-width: 0; flex: 1 1 220px; }
+  @container (min-width: 820px) {
+    #view-create .create { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); grid-auto-flow: row dense; }
+    #view-create .create > * { grid-column: 1; }
+    #view-create .create > section.stack { grid-column: 2; grid-row: 1 / span 12; }
+    #view-find .create { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #view-find .create > #fResults { grid-column: 1 / -1; }
+  }
+  @media (min-width: 761px) { body.hasdock .stage { margin-bottom: 66px; } body.hasdock .view:not(#view-editor) { padding-bottom: 24px; } }
+</style>
 </head>
 <body>
 <div id="winbar" aria-label="Window">
@@ -2998,9 +3023,15 @@
   addEventListener('focus', () => { if (view === 'ask') syncChat(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && view === 'ask') syncChat(); });
   setInterval(() => { if (view === 'ask' && !document.hidden) syncChat(); }, 4000);     // another window or the phone
+  let nextText = '';
   async function send(text) {
     text = text.trim();
-    if (!text || chatBusy) return;
+    if (!text) return;
+    if (window.SFSpeech && SFSpeech.isStop(text)) {                 // v0.33: "stop" only silences Forge
+      if (window.speechSynthesis) speechSynthesis.cancel();
+      nextText = ''; $('#chatInput').value = ''; return;
+    }
+    if (chatBusy) { nextText = text; return; }                      // v0.33: said while busy: run it next
     chatBusy = true; $('#sendBtn').disabled = true;
     $('#chatInput').value = ''; autosize();
     addMsg('user', text);
@@ -3032,11 +3063,53 @@
       addMsg('assistant', 'Sorry, that did not work: ' + e.message);
       dispatchEvent(new CustomEvent('sf:reply', { detail: 'Sorry, that did not work: ' + e.message }));   // the editor bar shows it too
       if (/Settings|set up/i.test(e.message)) $('#setupBanner').hidden = false;
-    } finally { chatBusy = false; $('#sendBtn').disabled = false; if (view === 'ask') $('#chatInput').focus(); syncChat(); }
+    } finally {
+      chatBusy = false; $('#sendBtn').disabled = false; if (view === 'ask') $('#chatInput').focus();
+      const later = nextText; nextText = '';
+      if (later) send(later); else syncChat();
+    }
   }
   // Things Forge asks the window to do (open a screen, change a choice).
+  // v0.33: press a menu item or a visible button by its name, so Forge can use everything you can click.
+  // WHY: it could only open the main tabs. HOW: look in the menu bar first, then at the buttons on screen, and
+  // click the real one. Anything that removes or closes asks you first. Say so plainly when nothing matches.
+  // TO IMPROVE: handle sliders and drop-down boxes too ("set speed to two").
+  const plain = t => String(t || '').toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const RISKY = /\b(delete|remove|clear|erase|close|quit|reset|wipe)\b/;
+  function pressByName(label, menu) {
+    const menus = [...document.querySelectorAll('#menubar .mn')];
+    if (!label) {
+      const m = menus.find(x => plain(x.firstChild.textContent) === menu);
+      if (!m) return false;
+      setTimeout(() => m.firstChild.click(), 0); return true;       // after the current click has finished
+    }
+    const want = plain(label);
+    const items = menus.filter(m => !menu || plain(m.firstChild.textContent) === menu).flatMap(m => [...m.lastChild.querySelectorAll('button')]);
+    const seen = [...document.querySelectorAll('button, [role=button], [role=tab], summary, a.btn')]
+      .filter(b => !b.closest('#menubar, #dock, #msgs') && b.getClientRects().length && !b.disabled);
+    const names = b => [b.textContent, b.title, b.getAttribute('aria-label'), b.dataset.tip].map(plain).filter(Boolean);
+    const pools = menu ? [items] : [seen, items];
+    for (const same of [(n) => n === want, (n) => n.startsWith(want + ' ')]) {
+      for (const pool of pools) {
+        const b = pool.find(x => names(x).some(same));
+        if (!b) continue;
+        const shown = b.textContent.trim() || b.title || label;
+        if (RISKY.test(plain(shown) + ' ' + want) && !window.confirm('Forge wants to press "' + shown + '". Continue?')) return true;
+        b.click(); toast('Pressed: ' + shown); return true;
+      }
+    }
+    return false;
+  }
   function runUi(a) {
-    if (a.do === 'open') {
+    if (a.do === 'window') {
+      if (a.action === 'close' && !window.confirm('Close ShortsForge?')) return;
+      if (window.SF.windowAction) window.SF.windowAction(a.action);
+    } else if (a.do === 'press') {
+      if (!pressByName(a.label, a.menu)) {
+        const msg = 'I could not find a button called "' + (a.label || a.menu) + '" on this screen.';
+        toast(msg); addMsg('assistant', msg);
+      }
+    } else if (a.do === 'open') {
       if (a.screen === 'settings') openSettings(); else setView(a.screen);
     } else if (a.do === 'panel') {
       if (window.SF.panelAction) { window.SF.panelAction(a.name, a.op); }

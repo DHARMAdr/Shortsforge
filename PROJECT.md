@@ -4,7 +4,7 @@
 > To continue later, give this file and the repo https://github.com/DHARMAdr/Shortsforge to Claude (see Part 7).
 > (The same files also live in https://github.com/DHARMAdr/Video-Ai, the earlier repo. Shortsforge is the copy that has v0.19 and later.)
 
-Current version: **0.32.0** (effect strength, true cross-fade and real sharpen/glow/colour-shift previews, folding Library, one-row transport; on top of v0.27 layout) | Last updated: **2026-12-14**
+Current version: **0.33.0** (effect strength, true cross-fade and real sharpen/glow/colour-shift previews, folding Library, one-row transport; on top of v0.27 layout) | Last updated: **2026-12-25**
 
 **Contents:** 1 Overview - 2 Project plan - 3 User guide - 4 How it is built - 5 Test status - 6 History - 7 Resume prompt
 
@@ -1208,6 +1208,15 @@ becomes one clip (the WASTED clip's 14 s lead-up covers it).
 *(Add a new line here every time something changes.)*
 
 ---
+
+### v0.33.0 (2026-12-25)
+- WHY: "go to the clips tab again" (and "assistant tab", "teacher tab") did nothing: the offline rules needed an almost exact sentence, so the AI got the message and could say "done" without acting.
+- `app/uiwords.py` (new): natural screen wording, maximise/minimise/close, "open the file menu", "click export", "choose undo from the edit menu". An AI reply that claims a screen change without one is now corrected.
+- Forge presses menu items and visible buttons; delete/remove/close ask first. Sliders and drop-down boxes are NOT covered yet.
+- Voice: "stop" or Esc silences Forge; it listens while talking; only the first lines are read aloud; a command said while it is busy runs next. `static/speech.js` holds these rules. **Not tested with a real microphone or speakers** (headphones are safest).
+- Layout (first phase): Create, Find, Teach, Clips, Activity use the window width with cards and two columns; the command bar no longer covers content. Editor and Ask Forge layouts unchanged.
+- Clip and kill-detection code was not touched.
+- Tests: `tests/test_v033_forge.py`.
 
 ## Part 7. Prompt to resume with Claude
 
