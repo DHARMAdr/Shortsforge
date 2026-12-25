@@ -58,8 +58,9 @@ class OpsTests(unittest.TestCase):
         self.assertEqual(len(tl["segments"]), 2)
         tl = ops.move_piece(tl, 2, 1)
         self.assertAlmostEqual(tl["segments"][0]["start"], 8, delta=0.05)
-        tl = ops.delete_piece(tl, 1)
-        self.assertEqual(len(tl["segments"]), 1)
+        tl = ops.delete_piece(tl, 1)                      # v0.35: deleting leaves an empty space
+        self.assertEqual([bool(x.get("gap")) for x in tl["segments"]], [True, False])
+        self.assertEqual(len(ops.close_gaps(tl)["segments"]), 1)
 
     def test_errors_are_readable(self):
         for bad in (lambda: ops.split(self.base(), 99), lambda: ops.delete_piece(self.base(), 5),

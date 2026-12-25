@@ -260,6 +260,7 @@ TOOLS += [
           {"from_seconds": _NUM, "to_seconds": _NUM}, ["from_seconds", "to_seconds"]),
     _tool("editor_split", "Split the editor timeline in two at a time.", {"at_seconds": _NUM}, ["at_seconds"]),
     _tool("editor_delete_piece", "Delete one piece (number from 1) of the timeline.", {"piece": _INT}, ["piece"]),
+    _tool("editor_close_gaps", "Remove the empty spaces on the main video row (later pieces move left)."),
     _tool("editor_move_piece", "Move a piece to another place in the order.",
           {"piece": _INT, "to_position": _INT}, ["piece", "to_position"]),
     _tool("editor_change", "Change look and sound of one piece, or of every piece when piece is left out: "
@@ -367,7 +368,7 @@ CHANGING_TOOLS = {"forget_note", "goal_add", "goal_update", "reminder_add", "rem
                   "strip_to_editor", "editor_set_outputs", "editor_sequence", "regenerate_titles", "clear_cache", "shot_to_editor", "set_look", "learn_kills", "set_options",
                   "open_folder", "find_scene", "save_to_pc", "combine_all", "set_settings",
                   "editor_add_video", "editor_keep_range", "editor_remove_range", "editor_split",
-                  "editor_delete_piece", "editor_move_piece", "editor_change", "editor_add_text",
+                  "editor_delete_piece", "editor_close_gaps", "editor_move_piece", "editor_change", "editor_add_text",
                   "editor_clear_texts", "editor_captions", "editor_add_overlay", "editor_add_music",
                   "editor_transition", "editor_set_format", "editor_undo", "editor_redo", "editor_clear",
                   "editor_export", "set_shortcut", "reset_shortcuts", "editor_add_row", "editor_row", "editor_flip",
@@ -706,6 +707,10 @@ class ToolBox:
         from .. import timeline_ops
         return self._edit(timeline_ops.delete_piece, piece)
 
+    def t_editor_close_gaps(self):
+        from .. import timeline_ops
+        return self._edit(timeline_ops.close_gaps)
+
     def t_editor_move_piece(self, piece, to_position):
         from .. import timeline_ops
         return self._edit(timeline_ops.move_piece, piece, to_position)
@@ -806,7 +811,7 @@ class ToolBox:
         if self._busy():
             return {"error": "Another task is still running. Try again when it finishes."}
         if self.remote:
-            for seg in timeline["segments"]:
+            for seg in filter(lambda s: not s.get("gap"), timeline["segments"]):
                 self._file_for_editor(seg["source"])
         out = self.state.out_dir
         job = self.state.jobs.start("edit", lambda log: edits.export_and_save(out, timeline, "Forge edit", log=log))
@@ -1488,7 +1493,7 @@ ToolBox.labels.update({
     for name, label in {
         "editor_add_video": "Added a video to the timeline", "editor_keep_range": "Cut the timeline to a range",
         "editor_remove_range": "Removed a part of the timeline", "editor_split": "Split the timeline",
-        "editor_delete_piece": "Deleted a piece", "editor_move_piece": "Moved a piece",
+        "editor_delete_piece": "Deleted a piece", "editor_close_gaps": "Closed the gaps", "editor_move_piece": "Moved a piece",
         "editor_change": "Changed a piece", "editor_add_text": "Added text", "editor_clear_texts": "Removed the texts", "editor_add_row": "Added a row", "editor_row": "Changed a row", "editor_flip": "Flipped", "editor_enhance": "Enhanced", "editor_remove_background": "Removed the background",
         "editor_add_overlay": "Added an overlay", "editor_add_music": "Added music",
         "editor_transition": "Set the transition", "editor_set_format": "Changed the picture format",

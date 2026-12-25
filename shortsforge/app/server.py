@@ -1393,7 +1393,7 @@ def make_server(state: AppState, port: int = 0, lan: bool = False) -> ThreadingH
                 return self._json({"ok": True})
             if action == "captions":                       # words of the timeline, from speech
                 if lan:
-                    for s in timeline.get("segments", []):
+                    for s in filter(lambda s: not s.get("gap"), timeline.get("segments", [])):
                         _check_source(s.get("source"), state.out_dir)
                 plan = editor.clean(timeline)
                 job = state.jobs.start("captions", lambda log: {

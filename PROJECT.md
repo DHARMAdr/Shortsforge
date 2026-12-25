@@ -4,7 +4,7 @@
 > To continue later, give this file and the repo https://github.com/DHARMAdr/Shortsforge to Claude (see Part 7).
 > (The same files also live in https://github.com/DHARMAdr/Video-Ai, the earlier repo. Shortsforge is the copy that has v0.19 and later.)
 
-Current version: **0.34.0** (effect strength, true cross-fade and real sharpen/glow/colour-shift previews, folding Library, one-row transport; on top of v0.27 layout) | Last updated: **2026-12-25**
+Current version: **0.35.0** (effect strength, true cross-fade and real sharpen/glow/colour-shift previews, folding Library, one-row transport; on top of v0.27 layout) | Last updated: **2026-12-25**
 
 **Contents:** 1 Overview - 2 Project plan - 3 User guide - 4 How it is built - 5 Test status - 6 History - 7 Resume prompt
 
@@ -567,6 +567,10 @@ Known limits of game mode: colours/area are best guesses until calibrated; a fee
 (check `--debug` pictures); scanning an hour of 1080p60 takes roughly 5-20 minutes (ffmpeg decoding).
 
 ---
+
+### Gaps and routines (v0.35)
+Deleting or moving a main-row piece leaves an empty space (black and silent). Its ✕ closes it; Alt+C closes all;
+Shift+Delete deletes and closes. Routines: "make a routine called NAME: step then step", "run routine NAME".
 
 ## Part 4. How it is built
 
@@ -1223,6 +1227,33 @@ becomes one clip (the WASTED clip's 14 s lead-up covers it).
 - The preview height at 1280x800 is unchanged (about 212 px): the timeline reserves room for its rows.
 - `.claude/skills/`: skills copied from anthropics/claude-plugins-official (Apache-2.0) for Claude Code work on this repo.
 - Editor gap report against the 2026-12-25 handoff (not changed, needs a decision): V1 "main" row is gap-free by design, the handoff wants non-ripple moves that leave gaps; "Linkage" means "start at 0:00", the handoff wants link/unlink of clips; no Razor mode; no track Solo. Already present: tracks with lock/hide/mute, pointer dragging, undo/redo, extract, duplicate, compound clips.
+
+### v0.35.0 (2026-12-26)
+**Main video row keeps gaps** (the user chose this). Moving a piece away or deleting it leaves an empty space, black and
+silent in preview and export. Close one with its ✕, all with Alt+C or "close the gaps". Shift+Delete, or Track magnet
+ON, deletes and closes. Trimming a piece by its edge and Q / W still close up, as before.
+How: a gap is a piece `{gap: true, freeze: seconds}` (editor.js `tidyGaps`, editor.py `gap_piece`, timeline_ops.py).
+
+**Forge routines** (`app/skills.py`): built-in `morning`, `tidy edit`, `study`, plus your own, saved in
+`_forge_routines.json`. Steps that delete or clear are refused. Also answers "how much disk space is left".
+
+**Repositories the user asked to merge** (read on 2026-12-26):
+| Repository | Licence | What happened |
+|---|---|---|
+| open-jarvis/openjarvis | Apache-2.0 | 20 skill files copied to `third_party/openjarvis_skills/` as reference; the "list of steps" idea became routines |
+| AbuZar-Ansarii/Ultron | README says MIT, no LICENSE file | only the "protocol" (one phrase, many actions) idea, written again |
+| DHARMAdr/Personal-amuse-AI | Apache-2.0 | nothing merged: a TypeScript web agent that needs an OpenAI key and PostgreSQL |
+| DHARMAdr/Open-Generative-AI | MIT | nothing merged: a Next.js studio for paid cloud image and video generation |
+Not merged on purpose: Ultron's self-rewriting code, network scanning, camera and microphone watching, and PC control.
+Their full source was NOT copied: different languages and services, and it would not run inside ShortsForge.
+
+Kill-finding and clip-making files were not changed.
+
+### Ideas for next versions
+- Link and unlink clips, Razor mode, track Solo (from the 2026-12-25 editor documents).
+- Let other rows follow or keep their place when a gap is closed.
+- Voice control of sliders and drop-down lists; a bigger preview on small screens.
+- Try barge-in ("stop" while Forge talks) with a real microphone and speakers on Windows.
 
 ## Part 7. Prompt to resume with Claude
 

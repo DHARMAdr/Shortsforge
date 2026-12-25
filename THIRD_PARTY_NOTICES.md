@@ -39,3 +39,6 @@ originally PaddleSeg by PaddlePaddle. Licensed under the Apache License 2.0
 
 ## Lucide icons (v0.15.0)
 The small icons in the window (shortsforge/app/static/icons.js) come from Lucide, https://lucide.dev, ISC licence. Copyright (c) Lucide Contributors, and for parts derived from Feather, Copyright (c) 2013-2022 Cole Bemis.
+
+## OpenJarvis skill files
+Reference copies in `third_party/openjarvis_skills/`, Apache-2.0 (licence in that folder), from https://github.com/open-jarvis/openjarvis.

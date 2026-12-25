@@ -35,6 +35,7 @@ from .. import ingest
 from ..find import query as find_query
 from . import library
 from . import uiwords
+from . import skills
 from .assistant import mmss
 
 NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
@@ -62,7 +63,12 @@ HELP_TEXT = """Here is what I can do. You can type it in your own words:
 
 **Control the editor (by typing or by voice)**
 - cut 2 to 6 minutes / keep 0:30 to 1:10 / remove 10 to 20 seconds
-- split at 1:30, delete piece 2, move piece 3 to 1
+- split at 1:30, delete piece 2, move piece 3 to 1, close the gaps
+
+**Routines (your own one-line commands)**
+- make a routine called focus: open the editor then close the gaps
+- run routine focus, list my routines, delete routine focus
+- how much disk space is left
 - add text "WOW" at 5 seconds, add captions to the timeline
 - make the video slow motion / black and white, make it square, export in 4k at 60 fps
 - add <video name> to the editor, undo, redo, export the edit
@@ -267,6 +273,11 @@ def parse(text: str):
     low = raw.lower().strip(" .!?")
     if not low:
         return None
+
+    # ----- v0.35: routines (skills.py) come first, so their steps are not read as separate commands -----
+    routine = skills.request(raw)
+    if routine:
+        return routine
 
     # ----- v0.33: moving around the app (screens, window buttons, menus), with natural wording -----
     moving = uiwords.request(low)
@@ -583,6 +594,9 @@ def parse_many(text: str):
     """Return a list of intents (one or more), or None when nothing is understood.
     A clear "then" sentence is split first; a plain sentence is read whole first."""
     # Try splitting first: it only succeeds when EVERY piece is a known command, so a normal sentence is safe.
+    routine = skills.request(text)                       # v0.35: "make a routine: a then b" is ONE message
+    if routine:
+        return [routine]
     parts = split_commands(text)
     if parts is None:
         whole = parse(text)
@@ -631,6 +645,30 @@ def execute(intent: dict, toolbox, memory):
                  "vertical": "upright", "horizontal": "lying flat"}
         actions.append("Changed the layout")
         return f"Done: the {intent['name']} panel is now {words[intent['op']]}. (Layout only; nothing in your project changed.)", actions
+
+    if kind == "routines":
+        return skills.listing(toolbox.state.out_dir), actions
+
+    if kind == "routine_save":
+        return skills.save(toolbox.state.out_dir, intent["name"], intent["steps"],
+                           lambda step: parse_many(step) is not None), actions
+
+    if kind == "routine_delete":
+        return skills.delete(toolbox.state.out_dir, intent["name"]), actions
+
+    if kind == "routine_run":
+        steps = skills.all_routines(toolbox.state.out_dir).get(intent["name"])
+        if not steps:
+            return f'I have no routine called "{intent['name']}". Say "list my routines".', actions
+        intents = [one for step in steps for one in (parse_many(step) or [])
+                   if not str(one.get("intent", "")).startswith("routine")]
+        if not intents:
+            return "I could not read any step of that routine.", actions
+        reply, done = execute_many(intents, toolbox, memory)
+        return reply, actions + done
+
+    if kind == "disk":
+        return skills.disk(toolbox.state.out_dir), actions
 
     if kind == "skill":
         from . import personas

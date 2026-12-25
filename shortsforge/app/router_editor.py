@@ -209,6 +209,10 @@ def parse(raw: str, low: str):
                  r"(?:part|range|selection|section|time ?frame|portion)\b", low) and not span(low):
         return {"intent": "editor_add", "text": raw, "range": "selected"}
 
+    # ----- v0.35: "close the gaps" (empty spaces left on the main video row) -----
+    if re.search(r"\b(?:close|remove|delete|fill)\b.*\bgaps?\b", low):
+        return _intent("editor_close_gaps")
+
     # ----- cut / keep / remove a time range -----
     times = span(low)
     if times and not re.search(r"\b(?:find|search|where|make|create|generate|shorts?)\b", low):

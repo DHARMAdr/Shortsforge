@@ -296,12 +296,28 @@ def fx_graph(items: list, video: str, width: int, height: int):
     return lines, video
 
 
+def gap_piece(length: float) -> dict:
+    """An empty space on the main row (v0.35).
+
+    WHY: moving or deleting a main piece can leave room behind instead of pulling later pieces forward.
+    HOW: it looks like a still piece without a video, so length calculations work unchanged.
+    HOW TO IMPROVE: let the user choose a colour or a blurred picture instead of black.
+    """
+    return {"gap": True, "source": "", "start": 0.0, "end": length, "freeze": length, "speed": 1.0, "curve": "",
+            "reverse": False, "volume": 0.0, "rotate": 0, "mirror": False, "keyframes": [], "bg": ""}
+
+
 def clean(timeline: dict) -> dict:
     """A safe copy of the timeline. Raises ValueError with a message you can show."""
     timeline = trk.apply(timeline)                           # hidden / muted / layer settings of the tracks
     segments = []
     for raw in (timeline.get("segments") or [])[:MAX_SEGMENTS]:
         if raw.get("disabled"):                              # switched off with the V key
+            continue
+        if raw.get("gap"):                                   # v0.35: empty space on the main row (black and silent)
+            length = _num(raw.get("freeze"), 0.0, 0.0, float(MAX_SECONDS))
+            if length >= 0.05:
+                segments.append(gap_piece(length))
             continue
         source = str(raw.get("source") or "").strip().strip('"')
         if not Path(source).is_file():
@@ -348,6 +364,8 @@ def clean(timeline: dict) -> dict:
     # v0.32: the timeline does NOT need a main video. If every video piece is gone (or the main row is hidden and empty)
     # but other tracks hold pictures, copied videos, text or sound, the result is made from them over a black base.
     # The blank length is worked out below, after the other tracks are cleaned.
+    if all(s.get("gap") for s in segments):                  # only empty space is the same as no main video
+        segments = []
     total = sum((s["end"] - s["start"]) / s["speed"] * extras.curve_factor(s["curve"])
                 for s in segments)
     if total > MAX_SECONDS:
@@ -590,6 +608,11 @@ def _prepare(seg: dict, info: dict, out: Path, fps: int, log) -> tuple:
 def render_segment(seg: dict, out: Path, width: int, height: int, fit: str,
                    fps: int = FPS, log=print, bar: str = "000000") -> float:
     """Render one piece; returns its real length in seconds."""
+    if seg.get("gap"):                                       # v0.35: empty space = black picture, silent sound
+        _ffmpeg(["-f", "lavfi", "-i", f"color=c=black:s={width}x{height}:r={fps}", "-f", "lavfi", "-i",
+                 "anullsrc=r=48000:cl=stereo", "-t", f"{seg['freeze']:.3f}", "-pix_fmt", "yuv420p",
+                 *_vcodec(16, "veryfast"), "-c:a", "aac", "-b:a", "192k", str(out)], duration=seg["freeze"])
+        return ingest.probe(out)["duration"]
     info = ingest.probe(Path(seg["source"]))
     end = min(seg["end"], info["duration"])
     if end - seg["start"] < 0.2:

@@ -1308,6 +1308,12 @@
   }
   @media (max-width: 1180px) { #abView, #abProject, #abView + * { display: none; } }
 </style>
+<style>
+  /* v0.35: empty space on the main video row */
+  .track .gapmark { position: absolute; top: 3px; height: 26px; box-sizing: border-box; border: 1px dashed currentColor; border-radius: 4px;
+    opacity: .65; font-size: 11px; line-height: 24px; white-space: nowrap; overflow: hidden; padding-left: 4px; }
+  .track .gapmark button { font-size: 11px; padding: 0 5px; margin-left: 6px; min-height: 0; line-height: 18px; }
+</style>
 </head>
 <body>
 <div id="winbar" aria-label="Window">

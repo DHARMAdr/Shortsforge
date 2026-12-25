@@ -51,7 +51,7 @@ class PageHasThePieces(unittest.TestCase):
         self.html = (STATIC / "index.html").read_text(encoding="utf-8")
 
     def test_new_row_zone_and_end_marker(self):
-        for piece in ("__new__", "newzone", "contentEnd", "endmark", "Drop here to make a new row"):
+        for piece in ("__new__", "newzone", "contentEnd", "endmark", "Drop a clip here, or click, to make a new track"):
             self.assertIn(piece, self.js + self.html)
 
     def test_copy_keeps_sound_and_no_starter_rows_by_default(self):

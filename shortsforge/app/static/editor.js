@@ -54,7 +54,44 @@
   const mainLength = () => { const used = layout().filter(o => !o.s.disabled); return used.length ? used[used.length - 1].at + used[used.length - 1].len : 0; };
   const span = (kind, item) => kind === 'v' ? (() => { const o = layout().find(x => x.s === item); return [o.at, o.at + o.len]; })() : [item.start, item.end];
   const current = () => sel && line[LIST[sel.k]][sel.i];
-  const everyItem = () => ['v', 'o', 't', 'a'].flatMap(k => line[LIST[k]].map((item, i) => ({ k, i, item })));
+  // v0.35 GAPS ON THE MAIN ROW.
+  // WHY: moving or deleting a main piece used to pull every later piece to the left, so you could not keep a piece
+  //      where it was. Now an empty space stays behind (black and silent in the preview and in the export).
+  // HOW: a gap is stored as a special piece {gap: true, freeze: seconds}. It has a length like a still picture, so
+  //      all the timing code works unchanged. You cannot select it; its ✕ button or "Close gaps" removes it.
+  // HOW TO IMPROVE: let other rows close or keep their gaps together with the main row.
+  const makeGap = len => ({ ...SEG, keyframes: [], gap: true, source: '', start: 0, end: round(len), freeze: round(len) });
+  function tidyGaps() {                     // join neighbouring gaps and drop gaps that have nothing after them
+    const out = [];
+    for (const s of line.segments) {
+      const last = out[out.length - 1];
+      if (s.gap && s.freeze < 0.05) continue;
+      if (s.gap && last && last.gap) { out[out.length - 1] = makeGap(last.freeze + s.freeze - fade()); continue; }
+      out.push(s);
+    }
+    while (out.length && out[out.length - 1].gap) out.pop();
+    if (out.length !== line.segments.length || out.some((s, i) => s !== line.segments[i])) line.segments.splice(0, line.segments.length, ...out);
+  }
+  // Puts a piece at an exact time if there is free space there (inside a gap, or after the last piece).
+  function placeInGap(item, at) {
+    const spot = layout().find(o => o.s.gap && at >= o.at - 0.05 && at + lenOf(item) <= o.at + o.len + 0.05);
+    if (spot) {
+      const before = Math.max(0, at - spot.at), after = Math.max(0, spot.len - before - lenOf(item));
+      line.segments.splice(line.segments.indexOf(spot.s), 1, ...(before >= 0.05 ? [makeGap(before)] : []), item, ...(after >= 0.05 ? [makeGap(after)] : []));
+      return true;
+    }
+    if (at >= mainLength() - 0.05) {
+      if (at - mainLength() >= 0.05) line.segments.push(makeGap(at - mainLength()));
+      line.segments.push(item); return true;
+    }
+    return false;
+  }
+  function closeMainGaps() {
+    if (!line.segments.some(s => s.gap)) return SF.toast('There is no gap on the main video.');
+    if ((trk('main') || {}).locked) return SF.toast('This track is locked. Click its lock to unlock it.');
+    edit(() => { line.segments.splice(0, line.segments.length, ...line.segments.filter(s => !s.gap)); sel = null; extra.clear(); });
+  }
+  const everyItem = () => ['v', 'o', 't', 'a'].flatMap(k => line[LIST[k]].map((item, i) => ({ k, i, item }))).filter(x => !x.item.gap);
   const chosen = () => {
     const picked = everyItem().filter(x => x.item === current() || extra.has(x.item));
     const groups = new Set(picked.map(x => x.item.group).filter(Boolean));
@@ -104,7 +141,7 @@
       }
     }
     const main = trk('main');                  // the main row carries the video's own name until you rename it
-    if ((main.name === 'V1' || main.auto) && line.segments.length) { main.name = name(line.segments[0].source).replace(/\.[^.]+$/, '').slice(0, 40) || 'V1'; main.auto = true; }
+    if ((main.name === 'V1' || main.auto) && line.segments.length) { main.name = name((line.segments.find(s => !s.gap) || {}).source || 'V1').replace(/\.[^.]+$/, '').slice(0, 40) || 'V1'; main.auto = true; }
     for (const k of ['t', 'o', 'a']) for (const item of line[LIST[k]]) {
       if (trk(item.track)) continue;
       const id = KIND_DEFAULT[k];              // an old draft whose row is missing: bring the usual row back
@@ -147,7 +184,9 @@
     const sv = $('#eMSave'); if (sv) sv.textContent = 'Saving...';
     saveTimer = setTimeout(() => SF.api('/api/editor', { action: 'save', timeline: line }).then(() => { if (sv) sv.textContent = 'All changes saved'; }).catch(() => { if (sv) sv.textContent = 'Could not save'; }), 600);
     if (showingResult) { showingResult = false; video.dataset.path = ''; }
-    if (sel && !current()) sel = null;
+    const chosenItem = current(); tidyGaps();                             // v0.35: keep the main row's gaps tidy
+    if (sel && sel.k === 'v' && chosenItem) sel = { k: 'v', i: line.segments.indexOf(chosenItem) };
+    if (sel && (!current() || current().gap)) sel = null;
     now = Math.min(now, resultEnd());
     draw(); seek(now);
   }
@@ -252,6 +291,7 @@
   })();
   function hideUnder() { if (video2.style.display !== 'none') { video2.style.display = 'none'; video2.pause(); } }
   function crossfadeUnder(prev, p, type) {
+    if (prev.s.gap) return hideUnder();                                  // v0.35: nothing to blend with
     const ps = prev.s, intoP = Math.min(prev.len, Math.max(0, now - prev.at)), rate = ps.curve ? (ps.end - ps.start) / prev.len : ps.speed;
     const want = ps.freeze ? ps.start : ps.reverse ? ps.end - intoP * rate : ps.start + intoP * rate;
     if (video2.dataset.path !== ps.source) { video2.dataset.path = ps.source; video2.src = fileUrl(ps.source); video2.addEventListener('loadedmetadata', () => { video2.currentTime = want; }, { once: true }); }
@@ -337,7 +377,7 @@
   }
   function linkCheck() {
     if ($('#view-editor').hidden || showingResult || playing || document.hidden) return;
-    const o = activeAt(now); if (!o || now > mainLength() + 0.001) return;
+    const o = activeAt(now); if (!o || o.s.gap || now > mainLength() + 0.001) return;
     const s = o.s, into = Math.min(o.len, Math.max(0, now - o.at)), rate = s.curve ? (s.end - s.start) / o.len : s.speed;
     const want = s.freeze ? s.start : s.reverse ? s.end - into * rate : s.start + into * rate;
     if (video.dataset.path !== s.source || (!video.seeking && Math.abs(video.currentTime - want) > 0.25)) seek(now);
@@ -346,7 +386,7 @@
   function seekCore(t) {
     now = Math.max(0, Math.min(t, resultEnd()));
     if (!showingResult) {
-      const o = activeAt(now), past = !!o && now > mainLength() + 0.001;      // past the end of the main video: black, pictures and sounds go on
+      const o = activeAt(now), past = !!o && now > mainLength() + 0.001 || !!(o && o.s.gap);      // in a gap, or past the end of the main video: black, pictures and sounds go on
       if (past) { video.pause(); transFx = { opacity: '0' }; hideUnder(); paintCanvasFx(''); video.style.clipPath = ''; }
       else if (!o) { hideUnder(); video.removeAttribute('src'); video.load(); video.dataset.path = ''; paintCanvasFx(''); video.style.clipPath = ''; transFx = { opacity: '' }; }
       else {
@@ -582,7 +622,9 @@
       let html, n = 1;
       if (T.id === 'main') {                     // v0.30: the main row takes pictures, texts and sounds too (after the video, or on a line below it)
         const r = laneItems(T, mainLength());
-        html = layout().map((o, i) => bar('v', i, o.at, o.at + o.len, (o.s.freeze ? '❄ ' : '') + name(o.s.source), o.s.disabled ? ' off' : '')).join('') + r.html; n = Math.max(1, r.rows);
+        html = layout().map((o, i) => o.s.gap
+          ? `<div class="gapmark" style="left:${o.at * pps}px;width:${Math.max(4, o.len * pps)}px" title="Empty space: black and silent">Gap ${o.len.toFixed(1)} s<button type="button" data-closegap="${i}" title="Close this gap" aria-label="Close this gap">✕</button></div>`
+          : bar('v', i, o.at, o.at + o.len, (o.s.freeze ? '❄ ' : '') + name(o.s.source), o.s.disabled ? ' off' : '')).join('') + r.html; n = Math.max(1, r.rows);
       }
       else { const r = laneItems(T); html = r.html; n = r.rows; }
       const h = Math.max(1, n) * 30 + 4;
@@ -785,7 +827,11 @@
         const middle = from + lenOf(item) / 2 + (ev.clientX - x0) / pps;
         const others = layout().filter(o => o.s !== item);
         const at = others.filter(o => o.at + o.len / 2 < middle).length;
-        line.segments.splice(i, 1); line.segments.splice(at, 0, item); sel = { k, i: at };
+        const to = Math.max(0, round(snapTo(from + (ev.clientX - x0) / pps, item)));
+        const kept = line.segments.slice();                  // v0.35: free space under the drop = move there and leave a gap
+        line.segments.splice(i, 1, makeGap(lenOf(item))); tidyGaps();
+        if (!placeInGap(item, to)) { line.segments.splice(0, line.segments.length, ...kept); line.segments.splice(i, 1); line.segments.splice(at, 0, item); }
+        sel = { k, i: line.segments.indexOf(item) };
       }
       // v0.30: back to the v0.28 behaviour. Items that overlap in one row simply share it (laneItems gives them
       // sub-lines) - a drop never makes a new track by surprise. A new track is made only on the "Drop here" strip.
@@ -841,7 +887,7 @@
     if (T && T.id !== 'main') { const u = under(T.id); if (u) return u; }
     if (!mainHidden) {
       const o = activeAt(now);
-      if (o && now <= mainLength() + 0.001) return { k: 'v', i: line.segments.indexOf(o.s) };
+      if (o && !o.s.gap && now <= mainLength() + 0.001) return { k: 'v', i: line.segments.indexOf(o.s) };
     }
     return under(null);
   }
@@ -866,11 +912,12 @@
     if (left && t.k === 'v') now = a;
     sel = null; changed();
   }
-  function remove() {
+  function remove(ripple) {                       // ripple = also close the space on the main row (Shift+Delete, or Track magnet)
     const all = chosen(), gone = new Set(all.filter(x => !lockedItem(x.k, x.item)).map(x => x.item));
     if (!all.length) return SF.toast('Click something on the timeline first.');
     if (!gone.size) return SF.toast('That track is locked. Click its lock to unlock it.');
-    edit(() => { const removed = all.filter(x => gone.has(x.item)); for (const name of Object.values(LIST)) line[name] = line[name].filter(x => !gone.has(x)); if (magnet) closeGaps(removed); sel = null; extra.clear(); });
+    edit(() => { const removed = all.filter(x => gone.has(x.item)); if (!(ripple === true || magnet)) line.segments.splice(0, line.segments.length, ...line.segments.map(x => gone.has(x) ? makeGap(lenOf(x)) : x));
+      for (const name of Object.values(LIST)) line[name] = line[name].filter(x => !gone.has(x)); if (magnet) closeGaps(removed); sel = null; extra.clear(); });
   }
   function copy() { const all = chosen(); if (all.length) clipboard = all.map(x => ({ k: x.k, item: JSON.stringify(x.item) })); }
   function choose(list) {                        // select this list of items
@@ -894,7 +941,7 @@
   }
   function duplicate() { if (!chosen().length) return; copy(); paste(); }
   function freeze() {
-    const o = activeAt(now); if (!o) return;
+    const o = activeAt(now); if (!o || o.s.gap) return;
     const i = line.segments.indexOf(o.s);
     edit(() => {
       const s = o.s, into = (now - o.at) * s.speed, at = round(s.freeze ? s.start : s.reverse ? s.end - into : s.start + into);
@@ -998,7 +1045,7 @@
     ['Shift+ArrowLeft', 'Back 10 frames', () => seek(now - 10 * FRAME)], ['Shift+ArrowRight', 'Forward 10 frames', () => seek(now + 10 * FRAME)],
     ['ArrowUp', 'Previous cut', () => jumpCut(-1)], ['ArrowDown', 'Next cut', () => jumpCut(1)], ['Home', 'Go to start', () => seek(0)], ['End', 'Go to end', () => seek(resultEnd())],
     ['Ctrl+B', 'Split at red line', split], ['Ctrl+Shift+B', 'Split all tracks', splitAll], ['Q', 'Delete left of red line', () => cutSide(true)], ['W', 'Delete right of red line', () => cutSide(false)],
-    ['Delete', 'Delete selected', remove], ['Backspace', 'Delete selected', remove], ['V', 'Switch piece off / on', () => { if (sel && sel.k === 'v') edit(() => { current().disabled = !current().disabled; }); }],
+    ['Delete', 'Delete selected', remove], ['Backspace', 'Delete selected', remove], ['Shift+Delete', 'Delete and close the gap', () => remove(true)], ['Alt+C', 'Close gaps on the main video', () => closeMainGaps()], ['V', 'Switch piece off / on', () => { if (sel && sel.k === 'v') edit(() => { current().disabled = !current().disabled; }); }],
     ['[', 'Select everything left of the red line', () => side(true)], [']', 'Select everything right of it', () => side(false)],
     ['Ctrl+A', 'Select everything', () => choose(everyItem())], ['Escape', 'Select nothing', () => choose([])],
     ['A', 'Select mode', () => setMode('select')], ['B', 'Split mode', () => setMode('split')], ['I', 'Mark in', () => mark('in')], ['O', 'Mark out', () => mark('out')], ['Alt+X', 'Clear marks', () => edit(() => { line.range = null; })],
@@ -1087,7 +1134,7 @@
   // Arrow buttons next to the library: scroll it left / right by most of its width (also works for people without a wheel).
   $$('#eLib .libarrow').forEach(b => b.addEventListener('click', () => { const g = $('#eLibGrid'); g.scrollBy({ left: +b.dataset.dir * g.clientWidth * 0.8, behavior: 'smooth' }); }));
   let libTab = 'looks', knownVideos = [];
-  const piecesToChange = () => (sel && sel.k === 'v') ? [line.segments[sel.i]] : line.segments;
+  const piecesToChange = () => (sel && sel.k === 'v') ? [line.segments[sel.i]] : line.segments.filter(s => !s.gap);
   // Items sent from an effects pack (Teach tab). kind image -> a sticker picture, video -> an overlay video (flames, smoke), audio -> a sound.
   const packOf = (kind, tab) => ((choices && choices.pack_items) || []).filter(p => p.kind === kind).map(p => kind === 'image'
     ? { label: shortName(p.name), thumb: fileUrl(p.path), tip: 'From pack ' + p.pack + ': ' + p.name, run: () => addLayer('image', p.path, { scale: 0.3 }) }
@@ -1334,11 +1381,11 @@
     if (s.freeze || s.reverse) { SF.toast('Freeze frames and reversed pieces stay on the main video.'); return false; }
     const i = line.segments.indexOf(s), len = round(s.end - s.start), ov = overlayFrom(s, linkage ? 0 : at, len, trackId, takeOut);
     edit(() => {
-      line.overlays.push(ov); if (takeOut) line.segments.splice(i, 1);
+      line.overlays.push(ov); if (takeOut) line.segments.splice(i, 1, makeGap(lenOf(s)));
       sel = { k: 'o', i: line.overlays.length - 1 }; extra.clear(); activeTrack = trackId;
     });
     fitOverlay(ov);
-    SF.toast(takeOut ? 'Moved onto the track. The main video closed up the gap.' : 'Copied onto the track. Your main video is unchanged (hold Shift while dropping to take it out of the main video).');
+    SF.toast(takeOut ? 'Moved onto the track. A gap stays on the main video (its ✕ closes it).' : 'Copied onto the track. Your main video is unchanged (hold Shift while dropping to take it out of the main video).');
     return true;
   }
   // Extract range: the marked range (I and O keys) or the selected main piece becomes clip(s) on a track of its own.
@@ -1347,7 +1394,7 @@
     if (line.range && line.range.out - line.range.in >= 0.2) { a = line.range.in; b = line.range.out; }
     else if (sel && sel.k === 'v' && layout()[sel.i]) { const o = layout()[sel.i]; a = o.at; b = o.at + o.len; }
     if (a === undefined) return SF.toast('Mark a range first (I and O keys), or click a video piece.');
-    const picks = layout().filter(o => !o.s.disabled && !o.s.freeze && !o.s.reverse && o.at < b - 0.05 && o.at + o.len > a + 0.05);
+    const picks = layout().filter(o => !o.s.disabled && !o.s.gap && !o.s.freeze && !o.s.reverse && o.at < b - 0.05 && o.at + o.len > a + 0.05);
     if (!picks.length) return SF.toast('There is no normal video in that range.');
     const T0 = trk(activeTrack);
     let made = [];
@@ -1360,13 +1407,21 @@
       });
       if (takeOut) {
         for (const t of [b, a]) { const o = layout().find(x => !x.s.disabled && t > x.at + 0.1 && t < x.at + x.len - 0.1); if (o) cut('v', line.segments.indexOf(o.s), t); }
-        line.segments = line.segments.filter(s => { const o = layout().find(x => x.s === s); return !(o && o.at >= a - 0.05 && o.at + o.len <= b + 0.05); });
+        line.segments = layout().map(o => (!o.s.gap && o.at >= a - 0.05 && o.at + o.len <= b + 0.05) ? makeGap(o.len) : o.s);
       }
       line.overlays.push(...made); extra = new Set(made); sel = { k: 'o', i: line.overlays.length - 1 };
     });
     made.forEach(fitOverlay);
     SF.toast(takeOut ? 'Taken out of the main video and put on its own track.' : 'Copied onto its own track. The main video is unchanged. Drag the clip, or hold Shift while pressing the button to take it out of the main video.');
   }
+  // v0.35: the ✕ on a gap. It listens first (capture) so the timeline does not start a selection drag.
+  document.addEventListener('pointerdown', e => { if (e.target.closest && e.target.closest('[data-closegap]')) e.stopPropagation(); }, true);
+  document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('[data-closegap]');
+    if (!b) return;
+    if ((trk('main') || {}).locked) return SF.toast('This track is locked. Click its lock to unlock it.');
+    edit(() => { line.segments.splice(+b.dataset.closegap, 1); sel = null; extra.clear(); });
+  });
   $('#eExtract').addEventListener('click', e => extractRange(e.shiftKey));
   // Keyboard way to change a clip's track (Alt+Up / Alt+Down): the next unlocked row above / below.
   // A main piece is copied there (like dragging it), so the main video stays whole.
@@ -1648,7 +1703,7 @@
     if (what === 'follow') follow();
     if (what === 'break') breakApart();
     if (what === 'nokeys') edit(() => { current().keyframes = []; });
-    if (what === 'all') { const s = current(); edit(() => line.segments.forEach(p => { for (const k of Object.keys(SEG)) if (!['keyframes', 'freeze', 'disabled'].includes(k)) p[k] = s[k]; })); SF.toast('Settings copied to every piece.'); }
+    if (what === 'all') { const s = current(); edit(() => line.segments.filter(p => !p.gap).forEach(p => { for (const k of Object.keys(SEG)) if (!['keyframes', 'freeze', 'disabled'].includes(k)) p[k] = s[k]; })); SF.toast('Settings copied to every piece.'); }
   });
 
   // ---- adding things -------------------------------------------------------------------------------

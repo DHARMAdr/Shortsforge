@@ -20,7 +20,7 @@ No cloud needed, no subscription.
 Give that file to Claude to continue improving the project.
 
 ## Get the app
-- **Windows**: GitHub -> Actions -> "Build Windows app" -> Run workflow -> download `ShortsForge-Setup` (installer) or `ShortsForge-Windows` (zip). Or open **Releases** if a version was tagged.
+- **Windows**: GitHub -> Actions -> "Build Windows app" -> Run workflow -> download `ShortsForge-Setup` (installer) or `ShortsForge-Windows` (zip). Or open **Releases** (every build is published there). The installer is not code-signed, so Windows SmartScreen may warn: **More info -> Run anyway**.
 - **Mac (Apple chip)**: Actions -> "Build Mac app" -> Run workflow -> download `ShortsForge-Mac`, unzip, right-click `ShortsForge.app` -> Open (first time only).
 - **Phone**: install the app on the computer, open Settings -> Phone access, scan the QR code with the phone camera, then "Add to Home screen".
 - How the Valorant kill finder works: [docs/VALORANT-KILL-ALGORITHM.md](docs/VALORANT-KILL-ALGORITHM.md).

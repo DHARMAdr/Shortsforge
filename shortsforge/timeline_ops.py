@@ -67,14 +67,46 @@ def _starts(tl: dict) -> list:
     return out
 
 
+def _real(tl: dict) -> list:
+    """List positions of the real pieces. Gaps (empty space) are not counted in piece numbers."""
+    return [i for i, s in enumerate(tl["segments"]) if not s.get("gap")]
+
+
+def _gap(length: float) -> dict:
+    return {"gap": True, "source": "", "start": 0.0, "end": round(length, 3), "freeze": round(length, 3)}
+
+
+def _tidy_gaps(tl: dict) -> None:
+    """Join neighbouring gaps and drop gaps with nothing after them."""
+    out = []
+    for seg in tl["segments"]:
+        if seg.get("gap") and out and out[-1].get("gap"):
+            out[-1] = _gap(out[-1]["freeze"] + seg["freeze"])
+        else:
+            out.append(seg)
+    while out and out[-1].get("gap"):
+        out.pop()
+    tl["segments"] = out
+
+
+def close_gaps(tl: dict) -> dict:
+    """Remove every empty space on the main row (later pieces move left)."""
+    tl = _copy(tl)
+    if not any(s.get("gap") for s in tl["segments"]):
+        raise ValueError("There is no gap on the main video.")
+    tl["segments"] = [s for s in tl["segments"] if not s.get("gap")]
+    return tl
+
+
 def _index(tl: dict, number) -> int:
     try:
         i = int(number) - 1
     except (TypeError, ValueError):
         raise ValueError("Say which piece (a number, starting at 1).")
-    if not 0 <= i < len(tl["segments"]):
-        raise ValueError(f"There is no piece {number}. The timeline has {len(tl['segments'])}.")
-    return i
+    real = _real(tl)
+    if not 0 <= i < len(real):
+        raise ValueError(f"There is no piece {number}. The timeline has {len(real)}.")
+    return real[i]
 
 
 def _plain(seg: dict) -> None:
@@ -91,8 +123,13 @@ def describe(tl: dict) -> dict:
     tl = _copy(tl)
     starts = _starts(tl)
     pieces = []
-    for n, (seg, at) in enumerate(zip(tl["segments"], starts), start=1):
-        info = {"piece": n, "file": Path(str(seg["source"])).name, "from_source": round(seg["start"], 2),
+    number = 0
+    for seg, at in zip(tl["segments"], starts):
+        if seg.get("gap"):
+            pieces.append({"gap": True, "starts_on_timeline": round(at, 2), "seconds": round(piece_length(seg), 2)})
+            continue
+        number += 1
+        info = {"piece": number, "file": Path(str(seg["source"])).name, "from_source": round(seg["start"], 2),
                 "to_source": round(seg["end"], 2), "starts_on_timeline": round(at, 2),
                 "seconds": round(piece_length(seg), 2)}
         for key in ("speed", "filter", "effect", "zoom", "volume"):
@@ -142,6 +179,9 @@ def _cut_at(tl: dict, at: float) -> bool:
             continue
         end = begin + piece_length(seg)
         if begin + 1e-6 < at < end - 1e-6:
+            if seg.get("gap"):                                    # an empty space splits into two spaces
+                tl["segments"][i:i + 1] = [_gap(at - begin), _gap(end - at)]
+                return True
             _plain(seg)
             speed = max(0.25, float(seg.get("speed") or 1))
             cut = float(seg["start"]) + (at - begin) * speed
@@ -183,6 +223,7 @@ def keep_range(tl: dict, from_s: float, to_s: float) -> dict:
         if seg.get("disabled") or (begin >= a - 1e-6 and begin + piece_length(seg) <= b + 1e-6):
             kept.append(seg)
     tl["segments"] = kept
+    _tidy_gaps(tl)
     for item in tl["texts"]:                             # texts move with the new start
         item["start"] = max(0.0, item.get("start", 0) - a)
         item["end"] = max(item["start"] + 0.2, item.get("end", 3) - a)
@@ -203,9 +244,10 @@ def remove_range(tl: dict, from_s: float, to_s: float) -> dict:
         inside = begin >= a - 1e-6 and begin + piece_length(seg) <= b + 1e-6
         if seg.get("disabled") or not inside:
             kept.append(seg)
-    if not kept:
+    if not any(not s.get("gap") for s in kept):
         raise ValueError("That would remove everything.")
     tl["segments"] = kept
+    _tidy_gaps(tl)
     gap = b - a
     for item in tl["texts"]:                             # later texts move earlier
         if item.get("start", 0) >= b:
@@ -216,7 +258,9 @@ def remove_range(tl: dict, from_s: float, to_s: float) -> dict:
 
 def delete_piece(tl: dict, number) -> dict:
     tl = _copy(tl)
-    del tl["segments"][_index(tl, number)]
+    i = _index(tl, number)
+    tl["segments"][i] = _gap(piece_length(tl["segments"][i]))     # v0.35: leave the space empty
+    _tidy_gaps(tl)
     return tl
 
 
@@ -224,7 +268,10 @@ def move_piece(tl: dict, number, to) -> dict:
     tl = _copy(tl)
     i = _index(tl, number)
     seg = tl["segments"].pop(i)
-    tl["segments"].insert(max(0, min(len(tl["segments"]), int(to) - 1)), seg)
+    real = _real(tl)                                              # "position 2" means: before the 2nd real piece
+    want = max(0, int(to) - 1)
+    tl["segments"].insert(real[want] if want < len(real) else len(tl["segments"]), seg)
+    _tidy_gaps(tl)
     return tl
 
 
@@ -238,7 +285,7 @@ def change_piece(tl: dict, number=None, **changes) -> dict:
         raise ValueError("Unknown filter. Choose from: " + ", ".join(editor.FILTERS))
     if "effect" in wanted and wanted["effect"] not in editor.EFFECTS:
         raise ValueError("Unknown effect. Choose from: " + ", ".join(editor.EFFECTS))
-    targets = range(len(tl["segments"])) if number in (None, 0, "all") else [_index(tl, number)]
+    targets = _real(tl) if number in (None, 0, "all") else [_index(tl, number)]
     if not tl["segments"]:
         raise ValueError("The timeline is empty. Add a video first.")
     for i in targets:
