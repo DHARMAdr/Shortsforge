@@ -1282,6 +1282,32 @@
   }
   @media (min-width: 761px) { body.hasdock .stage { margin-bottom: 66px; } body.hasdock .view:not(#view-editor) { padding-bottom: 24px; } }
 </style>
+<style>
+  /* v0.34 EDITOR WORKSPACE.
+     WHY: the preview was tiny and three rows of buttons pushed the timeline off small windows.
+     HOW: in the Editor the sidebar shows icons only (unless Settings > Appearance says "labels"), the page title is
+          hidden (the top bar already says Editor) and the add buttons become icons when the space is narrow.
+          Only looks change: every button, id and handler is the same.
+     HOW TO IMPROVE: let the user choose which toolbar buttons to show. */
+  @media (min-width: 761px) {
+    body.slimrail .shell { grid-template-columns: 64px minmax(0, 1fr); }
+    body.slimrail .rail .tab, body.slimrail .rail .railfoot button { font-size: 0 !important; justify-content: center !important; padding: 0; width: 44px; gap: 0; }
+    body.slimrail .rail .tab .tabname, body.slimrail .rail .tab .askname { display: none; }
+    body.slimrail .rail .tab { position: relative; }
+    body.slimrail .rail .tab .badge { position: absolute; top: 6px; right: 6px; margin: 0; }
+  }
+  #view-editor { container-type: inline-size; padding-top: 10px; }
+  #view-editor .ebar { align-items: center; gap: 8px; }
+  #view-editor .ebar h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #view-editor .ebar .panelbar { margin-left: auto; }
+  @container (max-width: 1320px) {
+    #view-editor .ebar .tools button.tool { font-size: 0; width: 38px; min-width: 38px; padding: 0; justify-content: center; gap: 0; }
+    #view-editor .ebar .tools #eKnown { max-width: 130px; }
+    #view-editor #ePanelBar label.sync { font-size: 0; gap: 0; }
+    #view-editor #ePanelBar select { max-width: 120px; }
+  }
+  @media (max-width: 1180px) { #abView, #abProject, #abView + * { display: none; } }
+</style>
 </head>
 <body>
 <div id="winbar" aria-label="Window">
@@ -2066,6 +2092,10 @@
   }
   function setView(name) {
     view = name;
+    document.body.dataset.view = name;                                   // v0.34: lets the styles slim the sidebar in the Editor
+    $$('.rail .tab').forEach(t => { if (!t.title) t.title = t.textContent.trim(); });   // icon-only buttons still say their name
+    let railChoice = ''; try { railChoice = store.get('sf-rail') || ''; } catch (e) { /* no storage */ }
+    document.body.classList.toggle('slimrail', name === 'editor' && railChoice !== 'labels');
     $$('.view').forEach(el => el.hidden = el.id !== 'view-' + name);
     dispatchEvent(new CustomEvent('sf:view', { detail: name }));
     $$('.tab').forEach(t => t.setAttribute('aria-current', t.dataset.view === name ? 'page' : 'false'));

@@ -4,7 +4,7 @@
 > To continue later, give this file and the repo https://github.com/DHARMAdr/Shortsforge to Claude (see Part 7).
 > (The same files also live in https://github.com/DHARMAdr/Video-Ai, the earlier repo. Shortsforge is the copy that has v0.19 and later.)
 
-Current version: **0.33.0** (effect strength, true cross-fade and real sharpen/glow/colour-shift previews, folding Library, one-row transport; on top of v0.27 layout) | Last updated: **2026-12-25**
+Current version: **0.34.0** (effect strength, true cross-fade and real sharpen/glow/colour-shift previews, folding Library, one-row transport; on top of v0.27 layout) | Last updated: **2026-12-25**
 
 **Contents:** 1 Overview - 2 Project plan - 3 User guide - 4 How it is built - 5 Test status - 6 History - 7 Resume prompt
 
@@ -1217,6 +1217,12 @@ becomes one clip (the WASTED clip's 14 s lead-up covers it).
 - Layout (first phase): Create, Find, Teach, Clips, Activity use the window width with cards and two columns; the command bar no longer covers content. Editor and Ask Forge layouts unchanged.
 - Clip and kill-detection code was not touched.
 - Tests: `tests/test_v033_forge.py`.
+
+### v0.34.0 (2026-12-25)
+- Editor workspace (styles only): sidebar shows icons only in the Editor (choose "labels" in Settings to keep names), page title hidden, add buttons become icons on narrow windows, top bar no longer overlaps at the minimum size. Checked at 980x640, 1280x800, 1920x1040.
+- The preview height at 1280x800 is unchanged (about 212 px): the timeline reserves room for its rows.
+- `.claude/skills/`: skills copied from anthropics/claude-plugins-official (Apache-2.0) for Claude Code work on this repo.
+- Editor gap report against the 2026-12-25 handoff (not changed, needs a decision): V1 "main" row is gap-free by design, the handoff wants non-ripple moves that leave gaps; "Linkage" means "start at 0:00", the handoff wants link/unlink of clips; no Razor mode; no track Solo. Already present: tracks with lock/hide/mute, pointer dragging, undo/redo, extract, duplicate, compound clips.
 
 ## Part 7. Prompt to resume with Claude
 
