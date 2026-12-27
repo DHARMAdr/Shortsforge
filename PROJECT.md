@@ -1209,6 +1209,11 @@ becomes one clip (the WASTED clip's 14 s lead-up covers it).
 - Other skills of those repos (translate, pdf-summarize, code-lint, security-scan ...) need an AI model or files and were NOT ported.
 - TESTED: tests/test_v032.py; Playwright: seek on a 10-min video, Space/Ctrl+B/Q/W, 7 Properties tabs, new-track bar (3 repeats), export with hidden/no main, ask theme switch, mic stays on across tabs and turns off with a click (stubbed speech engine), no console errors.
 - NOT TESTED (be honest): a real Windows window / WebView2, the real microphone and speech voices, a real Qwen/AI chat with the personas, Settings dialog look, the exact "ruler click leaves old time" bug (could not reproduce, fixed defensively).
+**v0.37.1 (2026-12-28, build fix)**
+- PROBLEM: "Build Windows app" runs 52120004910 and 52122129568 FAILED in 2-3 minutes and made no app. ROOT CAUSE: the pre-build step "Forge must work" runs tests.test_router, whose trim test calls ffprobe; that step did not put `packaging\assets\bin` (the ffmpeg just downloaded) on PATH, so Windows answered "[WinError 2] The system cannot find the file specified", the test failed and the build stopped before packing (the later "No files were found dist/...Setup.exe" line is only the result of that stop). The Node.js 20 notice is only a warning.
+- FIX: (1) `.github/workflows/build-windows.yml` - PATH line added to that step. (2) `assistant.py` `ToolBox.run` - a missing ffmpeg/ffprobe now gives a plain sentence ("The video tool (ffmpeg) was not found ... re-install ShortsForge") instead of a raw Windows error; other missing files say which file. (3) `tests/test_router.py` accepts that friendly text. (4) new `tests/test_v0371_workflow.py` (the PATH line must stay in the gate step; the message must be plain English). Version 0.37.1.
+- REPRODUCED AND TESTED HERE: ran the gate tests with ffmpeg hidden from PATH -> same failure; with the fix, ffmpeg on PATH (what CI now does) and ffmpeg missing both pass (34 tests); UI smoke test (all 7 tabs, no console errors, "open the editor and then go to clips" gives 2 actions).
+- NOT TESTED: the real Windows runner (only the actual build proves that).
 *(Add a new line here every time something changes.)*
 
 ---

@@ -902,6 +902,17 @@ class ToolBox:
             label = label(args or {}, result)
         except TypeError as exc:                # wrong / missing arguments from the AI
             result, label = {"error": f"Bad arguments: {exc}"}, f"{name} failed"
+        except FileNotFoundError as exc:
+            # v0.37.1: a missing helper program (ffmpeg / ffprobe) used to show "[WinError 2] The system cannot find
+            # the file specified". WHY: that is meaningless to a user. HOW: say what is missing and what to do.
+            # TO IMPROVE: add a one-click "repair ffmpeg" button in Settings.
+            missing = str(getattr(exc, "filename", "") or exc)
+            if any(w in missing.lower() for w in ("ffmpeg", "ffprobe")) or (not getattr(exc, "filename", None) and not Path(missing).suffix):
+                text = ("The video tool (ffmpeg) was not found, so I could not do that. Re-install ShortsForge, or "
+                        "check that the 'bin' folder is next to ShortsForge.exe.")
+            else:
+                text = f"A file I needed was not found: {Path(missing).name or missing}"
+            result, label = {"error": text}, f"{name} failed: file not found"
         except Exception as exc:                # noqa: BLE001  (shown to the AI, which explains it)
             result, label = {"error": str(exc)}, f"{name} failed: {exc}"
         return json.dumps(result, ensure_ascii=False)[:8000], label

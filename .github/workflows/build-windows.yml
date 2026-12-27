@@ -42,6 +42,9 @@ jobs:
 
       - name: Forge must work (STOPS the build if a file does not load or typed commands fail)
         run: |
+          # v0.37.1 FIX: the tests need ffmpeg/ffprobe, which fetch_assets.py just downloaded into packaging\assets\bin.
+          # Without this PATH line the check failed with "[WinError 2]" and the whole build stopped.
+          $env:PATH = "$PWD\packaging\assets\bin;$env:PATH"
           $env:SHORTSFORGE_SAVE_DIR = "$env:RUNNER_TEMP\sf_save"
           python -m unittest tests.test_v037_build_safety tests.test_v036_forge tests.test_router -v
 
