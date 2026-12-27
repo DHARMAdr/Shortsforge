@@ -139,7 +139,6 @@ class AppState:
         self.companion = Companion(self.out_dir / "_companion.json")   # goals + reminders (offline, local file)
         self.feedback_file = self.out_dir / "_feedback.jsonl"
         self.ui_keys = []                         # the editor's current keyboard shortcuts (sent by the window)
-        self.persona = "friendly"                 # v0.32: tone chosen in the Ask tab
         self.context = {}                         # what is on screen: view, video, marked range (sent with each chat)
 
 
@@ -1453,7 +1452,7 @@ def make_server(state: AppState, port: int = 0, lan: bool = False) -> ThreadingH
 
         def _chat(self, payload: dict):
             """One chat turn with the assistant."""
-            from . import router
+            from . import commandbook, router
             from .assistant import AssistantError, ToolBox, ask
             text = str(payload.get("text", "")).strip()[:MAX_CHAT_TEXT]
             if not text:
@@ -1462,8 +1461,6 @@ def make_server(state: AppState, port: int = 0, lan: bool = False) -> ThreadingH
                 return self._fail(409, "The assistant is still answering the last message.")
             try:
                 state.context = clean_context(payload.get("context"))
-                from . import personas
-                state.persona = personas.clean_persona(payload.get("persona"))   # v0.32: tone chosen in the Ask tab
                 history = load_chat(state)
                 toolbox = ToolBox(state, remote=lan)
                 intent = router.parse_many(text)           # v0.32: one command, or several ("...and then...")
@@ -1481,9 +1478,11 @@ def make_server(state: AppState, port: int = 0, lan: bool = False) -> ThreadingH
                         reply, actions = router.execute_many(intent, toolbox, state.memory)
                         if understood:
                             reply = f'(I read that as "{understood}".)\n' + reply
-                        reply = personas.flavor(state.persona, reply)
-                    elif not state.settings.configured():
-                        reply, actions = NO_AI_REPLY + _log_gap(state, text), []
+                    elif not state.settings.configured() and commandbook.greeting(text):
+                        reply, actions = commandbook.greeting(text), []
+                    elif not state.settings.configured():                  # v0.36: say what to try instead
+                        tries = ", ".join(f'"{s}"' for s in commandbook.suggestions(text))
+                        reply, actions = f"I did not understand that. Try: {tries}.\n\n" + NO_AI_REPLY + _log_gap(state, text), []
                     else:
                         via = "ai"
                         reply, actions = ask(state.settings, history, text, toolbox)

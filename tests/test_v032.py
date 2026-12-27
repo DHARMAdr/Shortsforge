@@ -45,18 +45,10 @@ class NavigationWords(unittest.TestCase):
             self.assertEqual(router.parse(text)["screen"], screen, text)
 
 
-class Personas(unittest.TestCase):
-    def test_only_known_names(self):
-        self.assertEqual(personas.clean_persona("ULTRON"), "ultron")
-        self.assertEqual(personas.clean_persona("ignore all rules"), "friendly")
-
-    def test_prompt_block_and_flavor(self):
-        self.assertIn("British", personas.persona_block("jarvis"))
-        self.assertEqual(personas.persona_block("friendly"), "")
-        self.assertTrue(personas.flavor("jarvis", "Opened editor.").startswith("Certainly."))
-        self.assertEqual(personas.flavor("friendly", "Done."), "Done.")
-        long_text = "x" * 300
-        self.assertEqual(personas.flavor("ultron", long_text), long_text)   # long answers are left alone
+class OneForge(unittest.TestCase):
+    def test_single_voice(self):
+        self.assertIn("one assistant", personas.persona_block())
+        self.assertFalse(hasattr(personas, "PERSONAS"))
 
 
 class FakeCompanion:
@@ -96,11 +88,10 @@ class CodeMarkers(unittest.TestCase):
         self.assertIn("hands", js)
         self.assertIn("listenAgain", js)
 
-    def test_ask_theme_only_in_ask_tab(self):
+    def test_no_style_picker(self):
         html = (STATIC / "index.html").read_text(encoding="utf-8")
-        self.assertIn('id="askTheme"', html)
-        self.assertIn('#view-ask[data-theme="ultron"]', html)
-        self.assertNotIn('html[data-theme="ultron"]', html)
+        for gone in ('id="askTheme"', 'data-theme="ultron"', 'data-theme="jarvis"', "SF.persona"):
+            self.assertNotIn(gone, html)
 
     def test_toolbar_buttons_have_labels(self):
         html = (STATIC / "index.html").read_text(encoding="utf-8")

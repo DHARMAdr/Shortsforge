@@ -4,7 +4,7 @@
 > To continue later, give this file and the repo https://github.com/DHARMAdr/Shortsforge to Claude (see Part 7).
 > (The same files also live in https://github.com/DHARMAdr/Video-Ai, the earlier repo. Shortsforge is the copy that has v0.19 and later.)
 
-Current version: **0.35.0** (effect strength, true cross-fade and real sharpen/glow/colour-shift previews, folding Library, one-row transport; on top of v0.27 layout) | Last updated: **2026-12-25**
+Current version: **0.36.0** (one Forge assistant that understands everyday typed commands offline) (effect strength, true cross-fade and real sharpen/glow/colour-shift previews, folding Library, one-row transport; on top of v0.27 layout) | Last updated: **2026-12-27**
 
 **Contents:** 1 Overview - 2 Project plan - 3 User guide - 4 How it is built - 5 Test status - 6 History - 7 Resume prompt
 
@@ -1254,6 +1254,18 @@ Kill-finding and clip-making files were not changed.
 - Let other rows follow or keep their place when a gap is closed.
 - Voice control of sliders and drop-down lists; a bigger preview on small screens.
 - Try barge-in ("stop" while Forge talks) with a real microphone and speakers on Windows.
+
+### v0.36.0 (2026-12-27)
+Report: typed commands were "not understood". Cause: the built-in reader missed 55 of 86 everyday phrases, so
+without an AI connected they were refused.
+* New `shortsforge/app/commandbook.py`: everyday sentences ("add a video", "export", "delete this", "add captions",
+  "zoom in", "mute", "play", "go back" ...). When nothing matches and no AI is set up, Forge suggests what to say.
+* ONE Forge: the Classic / Jarvis / Ultron style box is gone (it only changed colours and tone).
+* Undo / redo from chat now use the editor's own history, so they take back the right step.
+* The page saves your pending edit before Forge works, keeps the red line in place, runs steps in order, and says
+  "Nothing changed" instead of claiming a split or delete that did not happen.
+* Tests: `tests/test_v036_forge.py`. The app was driven in Chrome by typing commands. Not tested: Windows build,
+  microphone, any online AI. The clip and kill-finding code was not touched.
 
 ## Part 7. Prompt to resume with Claude
 

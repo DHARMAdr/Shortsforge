@@ -1241,21 +1241,8 @@
 @media (prefers-reduced-motion: reduce) { .mic.live svg { animation: none; } }
 </style>
 <style id="v032-askthemes">
-/* v0.32 Ask Forge themes. ONLY #view-ask is touched, so no other tab changes. Picked with the small box next to "New chat".
-   Jarvis = cyan HUD (from OpenJarvis/OpenUltron light-dark cyan), Ultron = red glowing orb. Both Apache-2.0 ideas, own CSS. */
-.askstyle { margin-left: 6px; display: inline-flex; align-items: center; }
-.askstyle select { height: 30px; min-height: 30px; padding: 0 28px 0 10px; font-size: 12px; }
+/* v0.36: there is ONE Forge now (the old Classic / Jarvis / Ultron looks were removed). .sr = text only for screen readers. */
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-#view-ask[data-theme="jarvis"], #view-ask[data-theme="ultron"] { --ask-acc: #22d3ee; position: relative; border-radius: 14px; background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--ask-acc) 14%, transparent), transparent 60%), #05090f; color: #d8f4fb; padding: 10px; }
-#view-ask[data-theme="ultron"] { --ask-acc: #ef4444; background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--ask-acc) 18%, transparent), transparent 60%), #0b0506; color: #fbe0e0; }
-#view-ask[data-theme] .chatbar::before { content: ""; width: 22px; height: 22px; border-radius: 50%; margin-right: 8px; flex: none;
-  background: radial-gradient(circle at 35% 30%, #fff 0, var(--ask-acc) 35%, transparent 72%); box-shadow: 0 0 16px var(--ask-acc), 0 0 34px color-mix(in srgb, var(--ask-acc) 50%, transparent); animation: orb 3s ease-in-out infinite; }
-#view-ask[data-theme] .bubble { border: 1px solid color-mix(in srgb, var(--ask-acc) 40%, transparent); background: color-mix(in srgb, var(--ask-acc) 8%, #000); color: inherit; }
-#view-ask[data-theme] .msg.user .bubble { background: color-mix(in srgb, var(--ask-acc) 22%, #000); }
-#view-ask[data-theme] #chatInput, #view-ask[data-theme] .askstyle select { background: #000a; color: inherit; border-color: color-mix(in srgb, var(--ask-acc) 55%, transparent); }
-#view-ask[data-theme] button.primary { background: var(--ask-acc); color: #001; border: 0; }
-@keyframes orb { 50% { transform: scale(1.18); opacity: .8; } }
-@media (prefers-reduced-motion: reduce) { #view-ask[data-theme] .chatbar::before { animation: none; } }
 </style>
 <style>
   /* v0.33 PAGE LAYOUT (Create, Find, Teach, Clips, Activity).
@@ -1853,8 +1840,6 @@
         <h1 class="askname">Ask Forge</h1>
         <button type="button" id="histToggle" class="quiet" aria-pressed="false" title="Hide or show the messages above the text box">Hide history</button>
         <button type="button" id="clearChat" class="quiet">New chat</button>
-        <label class="askstyle" title="Look and voice of the Ask Forge tab only. Classic is the normal look; Jarvis and Ultron come from the OpenJarvis and OpenUltron projects."><span class="sr">Ask Forge style</span>
-          <select id="askTheme" aria-label="Ask Forge style"><option value="classic">Classic</option><option value="jarvis">Jarvis (cyan)</option><option value="ultron">Ultron (red)</option></select></label>
       </div>
       <div id="setupBanner" class="banner" hidden style="margin:12px 24px 0">
         Video commands work now. To chat about anything else, connect an AI. <button type="button" class="open-settings">Connect an AI</button>
@@ -2097,6 +2082,7 @@
     st.classList.toggle('busy', !!running);
   }
   function setView(name) {
+    if (view !== name) { window.SF = window.SF || {}; window.SF.lastView = view; }
     view = name;
     document.body.dataset.view = name;                                   // v0.34: lets the styles slim the sidebar in the Editor
     $$('.rail .tab').forEach(t => { if (!t.title) t.title = t.textContent.trim(); });   // icon-only buttons still say their name
@@ -3075,10 +3061,11 @@
     wait.className = 'msg ai'; wait.innerHTML = '<div class="bubble"><span class="typing"><i></i><i></i><i></i></span></div>';
     $('#msgs').appendChild(wait); scrollDown();
     try {
-      const r = await api('/api/chat', { text, context: window.SF.context(), persona: window.SF.persona() });
+      if (window.SF.editorFlush) await window.SF.editorFlush().catch(() => {});   // v0.36
+      const r = await api('/api/chat', { text, context: window.SF.context() });
       wait.remove();
       const box = addMsg('assistant', r.reply, { ...r, user: text });
-      (r.ui || []).forEach(runUi);
+      for (const step of r.ui || []) await runUi(step);          // v0.36: one after another, in order
       dispatchEvent(new CustomEvent('sf:reply', { detail: r.reply }));
       if (r.jobs && r.jobs.length) {
         const chips = box.querySelector('.chips') || box.querySelector('.bubble').appendChild(Object.assign(document.createElement('div'), { className: 'chips' }));
@@ -3136,21 +3123,53 @@
     }
     return false;
   }
-  function runUi(a) {
+  // v0.36: a note only this window shows (not saved in the chat), so it must not be counted by syncChat().
+  const pageNote = text => { delete addMsg('assistant', text).dataset.stored; };
+  async function runUi(a) {
     if (a.do === 'window') {
       if (a.action === 'close' && !window.confirm('Close ShortsForge?')) return;
       if (window.SF.windowAction) window.SF.windowAction(a.action);
     } else if (a.do === 'press') {
       if (!pressByName(a.label, a.menu)) {
         const msg = 'I could not find a button called "' + (a.label || a.menu) + '" on this screen.';
-        toast(msg); addMsg('assistant', msg);
+        toast(msg); pageNote(msg);
       }
     } else if (a.do === 'open') {
       if (a.screen === 'settings') openSettings(); else setView(a.screen);
     } else if (a.do === 'panel') {
       if (window.SF.panelAction) { window.SF.panelAction(a.name, a.op); }
     } else if (a.do === 'editor_run') {
-      if (window.SF.editorRun) { setView('editor'); const done = window.SF.editorRun(a.action); toast(done ? 'Pressed: ' + done : 'No editor action matches "' + a.action + '"'); }
+      if (window.SF.editorRun) {
+        setView('editor'); await window.SF.editorReady();
+        const before = window.SF.editorState();
+        const done = window.SF.editorRun(a.action, a.exact, a.select_here);
+        toast(done ? 'Pressed: ' + done : 'No editor action matches "' + a.action + '"');
+        // v0.36: never say "done" when the edit did not change.
+        if (done && /^(Split|Delete|Duplicate|Undo|Redo)/.test(done) && window.SF.editorState() === before)
+          pageNote('Nothing changed. ' + (/Undo|Redo/.test(done) ? 'There is nothing more to ' + done.toLowerCase() + '.' : 'Move the red line inside a piece first, or click a piece.'));
+      }
+    } else if (a.do === 'tap') {                                  // v0.36: press one known button
+      if (a.view) setView(a.view);
+      if (a.view === 'editor' && window.SF.editorReady) await window.SF.editorReady();
+      await new Promise(done => setTimeout(done, 120));
+      const b = $(a.sel); if (b && !b.disabled) b.click(); else toast('That button is not available right now.');
+    } else if (a.do === 'player') {                               // v0.36: play or pause, never the wrong way round
+      setView('editor'); if (window.SF.editorReady) await window.SF.editorReady();
+      if (window.SF.editorRun && window.SF.editorPlaying() !== (a.to === 'play')) window.SF.editorRun('Play / pause', true);
+    } else if (a.do === 'back') {                                 // v0.36
+      setView(window.SF.lastView || 'create');
+    } else if (a.do === 'dismiss') {
+      document.querySelectorAll('dialog[open]').forEach(d => d.close());
+      document.body.click();
+    } else if (a.do === 'scroll') {
+      window.scrollBy({ top: a.to === 'down' ? 500 : -500, behavior: 'smooth' });
+      document.querySelectorAll('.view:not([hidden])').forEach(v => v.scrollBy({ top: a.to === 'down' ? 500 : -500, behavior: 'smooth' }));
+    } else if (a.do === 'editor_last') {                          // v0.36: delete the last piece
+      setView('editor');
+      await window.SF.editorReady();
+      if (!window.SF.editorDeleteLast()) pageNote('There is nothing on the main video yet.');
+    } else if (a.do === 'link') {                                 // v0.36: put a video link in the Create box
+      setView('create'); const box = $('#source'); if (a.url) box.value = a.url; box.focus();
     } else if (a.do === 'editor_keys_reload') {
       if (window.SF.editorKeysReload) window.SF.editorKeysReload();
     } else if (a.do === 'copy_report') {
@@ -3158,7 +3177,7 @@
     } else if (a.do === 'look') {
       if (window.SF.setLook) window.SF.setLook(a.value);
     } else if (a.do === 'editor_reload') {
-      if (window.SF.editorReload) window.SF.editorReload();
+      if (window.SF.editorReload) await window.SF.editorReload();
     } else if (a.do === 'refresh') {
       loadRecent(); if (current) api('/api/project?name=' + encodeURIComponent(current.name)).then(p => { current = p; renderResults(p); }).catch(() => {});
     } else if (a.do === 'options') {
@@ -3593,17 +3612,5 @@
 })();
 </script>
 <!--EXTRA-SCRIPTS-->
-<script>
-/* v0.32: Ask Forge style box. Saves the choice, sets data-theme on #view-ask only, and tells the server which tone to use. */
-(() => {
-  const box = document.getElementById('askTheme'), view = document.getElementById('view-ask');
-  const get = () => { try { return localStorage.getItem('sf-asktheme') || 'classic'; } catch (e) { return 'classic'; } };
-  const apply = v => { if (v === 'classic') view.removeAttribute('data-theme'); else view.setAttribute('data-theme', v); box.value = v; };
-  apply(get());
-  box.addEventListener('change', () => { try { localStorage.setItem('sf-asktheme', box.value); } catch (e) {} apply(box.value); });
-  window.SF = window.SF || {};
-  window.SF.persona = () => { const v = get(); return v === 'classic' ? 'friendly' : v; };
-})();
-</script>
 </body>
 </html>

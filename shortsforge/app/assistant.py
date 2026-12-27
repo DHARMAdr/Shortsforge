@@ -1381,7 +1381,7 @@ def _converse(settings, provider, cfg, history, user_text, toolbox):
                                   memory=memory_block)
     system += companion_skills.STYLE_BLOCK
     from . import personas
-    system += personas.persona_block(getattr(toolbox.state, "persona", "friendly"))   # v0.32 persona (tone only)
+    system += personas.persona_block()   # v0.36: one Forge voice (tone only)
     try:
         system += toolbox._companion().context_block()
     except Exception:                           # the companion is a bonus: never block a chat because of it

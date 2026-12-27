@@ -182,7 +182,7 @@
   function changed() {
     clearTimeout(saveTimer);
     const sv = $('#eMSave'); if (sv) sv.textContent = 'Saving...';
-    saveTimer = setTimeout(() => SF.api('/api/editor', { action: 'save', timeline: line }).then(() => { if (sv) sv.textContent = 'All changes saved'; }).catch(() => { if (sv) sv.textContent = 'Could not save'; }), 600);
+    saveTimer = setTimeout(() => (saveTimer = 0, SF.api('/api/editor', { action: 'save', timeline: line }).then(() => { if (sv) sv.textContent = 'All changes saved'; }).catch(() => { if (sv) sv.textContent = 'Could not save'; })), 600);
     if (showingResult) { showingResult = false; video.dataset.path = ''; }
     const chosenItem = current(); tidyGaps();                             // v0.35: keep the main row's gaps tidy
     if (sel && sel.k === 'v' && chosenItem) sel = { k: 'v', i: line.segments.indexOf(chosenItem) };
@@ -1513,7 +1513,29 @@
     return best;
   };
   SF.editorKeys = () => KEYS.map(k => ({ key: k[0], label: k[1] }));
-  SF.editorRun = text => { const k = labelOf(text); if (!k) return null; k[2](); return k[1]; };
+  // v0.36: exact = the name must match completely; selectHere = pick the piece under the red line first.
+  SF.editorRun = (text, exact, selectHere) => {
+    const k = exact ? KEYS.find(x => x[1] === text) : labelOf(text); if (!k) return null;
+    if (selectHere && !sel) { const t = target(); if (t) { sel = t; draw(); } }
+    k[2](); return k[1];
+  };
+  SF.editorPlaying = () => playing;
+  // v0.36: Forge must see the same edit you see. editorReady loads it once; editorFlush also saves a change
+  // that is still waiting to be saved, so the server never works on an old copy.
+  SF.editorReady = async () => { if (!choices) await open(); };
+  SF.editorFlush = async () => {
+    await SF.editorReady();
+    if (!saveTimer) return;
+    clearTimeout(saveTimer); saveTimer = 0;
+    await SF.api('/api/editor', { action: 'save', timeline: line });
+    const sv = $('#eMSave'); if (sv) sv.textContent = 'All changes saved';
+  };
+  SF.editorState = () => JSON.stringify(line);
+  // v0.36: "delete the last part" = the last real piece on the main video (empty spaces are skipped). Undo brings it back.
+  SF.editorDeleteLast = () => {
+    for (let i = line.segments.length - 1; i >= 0; i--) if (!line.segments[i].gap) { extra.clear(); sel = { k: 'v', i }; remove(); return true; }
+    return false;
+  };
   async function loadKeys() {
     try {
       const got = await SF.api('/api/shortcuts');
@@ -2709,8 +2731,9 @@
   SF.editorReload = async () => {
     try {
       const got = await SF.api('/api/editor');
-      if (got.draft) { edit(() => { line = upgrade(got.draft); sel = null; extra.clear(); }); fit(); }
-      showingResult = false; draw(); seek(Math.min(now, 0)); drawSeq();
+      // v0.36: remember for undo only when something really changed, and keep the red line where it was.
+      if (got.draft) { const next = upgrade(got.draft); if (JSON.stringify(next) !== JSON.stringify(line)) { edit(() => { line = next; sel = null; extra.clear(); }); fit(); } }
+      showingResult = false; draw(); seek(Math.min(now, resultEnd())); drawSeq();
     } catch (e) { SF.toast(e.message); }
   };
   // "Edit in editor" on a shot: the shot is cut from the ORIGINAL video into a NEW sequence, so sequence 1

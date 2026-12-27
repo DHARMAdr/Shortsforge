@@ -36,6 +36,7 @@ from ..find import query as find_query
 from . import library
 from . import uiwords
 from . import skills
+from . import commandbook
 from .assistant import mmss
 
 NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
@@ -51,6 +52,10 @@ ORDINAL_REF = re.compile(r"\b(first|second|third|fourth|fifth|sixth|seventh|eigh
 URL = re.compile(r"https?://\S+", re.I)
 
 HELP_TEXT = """Here is what I can do. You can type it in your own words:
+
+**Simple commands**
+- add a video, add captions, add text hello, add music, export
+- play, pause, split here, delete this, undo, zoom in, mute, speed it up, make it vertical
 
 **Make shorts**
 - make 5 shorts from my last video
@@ -72,7 +77,7 @@ HELP_TEXT = """Here is what I can do. You can type it in your own words:
 - add text "WOW" at 5 seconds, add captions to the timeline
 - make the video slow motion / black and white, make it square, export in 4k at 60 fps
 - add <video name> to the editor, undo, redo, export the edit
-- turn web search on, call you Jarvis, add folder D:\\Recordings
+- turn web search on, call you Max, add folder D:\\Recordings
 
 **Remember things (works offline)**
 - remember that my channel is about cooking / what do you remember
@@ -269,6 +274,18 @@ def _panel_request(low: str):
 
 def parse(text: str):
     """Turn a message into an intent dict, or None if it is not a command we know."""
+    words = " ".join(str(text or "").split())
+    # "play" and "pause" must never flip the wrong way round, so the book's version wins for those two.
+    book = commandbook.request(words)
+    if book and any(step.get("do") == "player" for step in book.get("ui", [])):
+        return book
+    found = _rules(text)
+    # v0.36: the command book only fills the gaps. WHY: the older rules are tested and more exact, so they go first.
+    return found if found is not None else book
+
+
+def _rules(text: str):
+    """The older, longer-sentence rules."""
     raw = " ".join(str(text or "").split())
     low = raw.lower().strip(" .!?")
     if not low:
@@ -645,6 +662,41 @@ def execute(intent: dict, toolbox, memory):
                  "vertical": "upright", "horizontal": "lying flat"}
         actions.append("Changed the layout")
         return f"Done: the {intent['name']} panel is now {words[intent['op']]}. (Layout only; nothing in your project changed.)", actions
+
+    if kind == "link":                             # the Create page takes a video link in its file box
+        toolbox.ui.append({"do": "link", "url": intent["url"]})
+        return ("I opened Create and put the link in the box. Press Make shorts when ready. Use only videos you may reuse."
+                if intent["url"] else "I opened Create. Paste your video link in the box at the top."), actions
+
+    # v0.36: undo / redo use the editor's own history when its page is open. It holds BOTH your clicks and Forge's
+    #        changes; the server's history only holds Forge's, so "undo" could take back the wrong thing.
+    if kind == "editor" and intent["tool"] in ("editor_undo", "editor_redo") and not getattr(toolbox, "remote", False) \
+            and getattr(toolbox.state, "ui_keys", None):
+        word = "Undo" if intent["tool"] == "editor_undo" else "Redo"
+        toolbox.ui.append({"do": "editor_run", "action": word, "exact": True, "select_here": False})
+        return word + ".", [word]
+
+    if kind == "say":
+        return intent["text"], actions
+
+    if kind == "ui":                                      # the page presses the button or key for us
+        toolbox.ui.extend(intent["ui"])
+        actions.append("Did it on screen")
+        return intent["say"], actions
+
+    if kind == "website":
+        if getattr(toolbox, "remote", False):
+            return "Websites can only be opened from the computer itself.", actions
+        import webbrowser
+        webbrowser.open(commandbook.SITES[intent["name"]])
+        return f"Opened {intent['name'].title()} in your browser.", actions
+
+    if kind == "folder":
+        projects = run("list_projects").get("projects") or []
+        if not projects:
+            return "There is no project yet, so there is no folder to open.", actions
+        data = run("open_folder", project=projects[0]["name"])
+        return data.get("error") or f"Opened the folder of {projects[0]['name']}.", actions
 
     if kind == "routines":
         return skills.listing(toolbox.state.out_dir), actions
