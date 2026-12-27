@@ -40,6 +40,11 @@ jobs:
       - name: Download ffmpeg, the speech model and the AI engine
         run: python packaging/fetch_assets.py --model small
 
+      - name: Forge must work (STOPS the build if a file does not load or typed commands fail)
+        run: |
+          $env:SHORTSFORGE_SAVE_DIR = "$env:RUNNER_TEMP\sf_save"
+          python -m unittest tests.test_v037_build_safety tests.test_v036_forge tests.test_router -v
+
       - name: Run the tests (a failure here is reported but does not stop the build)
         continue-on-error: true
         run: |

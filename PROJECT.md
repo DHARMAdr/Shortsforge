@@ -4,7 +4,7 @@
 > To continue later, give this file and the repo https://github.com/DHARMAdr/Shortsforge to Claude (see Part 7).
 > (The same files also live in https://github.com/DHARMAdr/Video-Ai, the earlier repo. Shortsforge is the copy that has v0.19 and later.)
 
-Current version: **0.36.0** (one Forge assistant that understands everyday typed commands offline) (effect strength, true cross-fade and real sharpen/glow/colour-shift previews, folding Library, one-row transport; on top of v0.27 layout) | Last updated: **2026-12-27**
+Current version: **0.37.0** (fixes: Forge did not work at all in the built app; microphone fallback) (effect strength, true cross-fade and real sharpen/glow/colour-shift previews, folding Library, one-row transport; on top of v0.27 layout) | Last updated: **2026-12-27**
 
 **Contents:** 1 Overview - 2 Project plan - 3 User guide - 4 How it is built - 5 Test status - 6 History - 7 Resume prompt
 
@@ -1266,6 +1266,16 @@ without an AI connected they were refused.
   "Nothing changed" instead of claiming a split or delete that did not happen.
 * Tests: `tests/test_v036_forge.py`. The app was driven in Chrome by typing commands. Not tested: Windows build,
   microphone, any online AI. The clip and kill-finding code was not touched.
+
+### v0.37.0 (2026-12-27)
+Report: in the installed app no message was answered and voice did nothing.
+* Cause (since v0.35): one f-string in `router.py` needs Python 3.12. The app is built with 3.11, so PyInstaller left
+  the whole command reader out. Claude had tested with 3.13. The build showed the test failure but carried on.
+* Fixed the line. The build now STOPS if a file does not load or Forge cannot answer "go to clips"
+  (`tests/test_v037_build_safety.py`, self-test). Every file of ours is packed (`collect_submodules`).
+* Failed messages stay visible in the chat (they were wiped by the 4-second refresh).
+* Microphone: switches to the on-PC recorder when live typing gets a network error or hears nothing.
+* RULE: run the tests with Python 3.11 before pushing (`uv venv -p 3.11`).
 
 ## Part 7. Prompt to resume with Claude
 

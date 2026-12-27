@@ -3056,7 +3056,7 @@
     if (chatBusy) { nextText = text; return; }                      // v0.33: said while busy: run it next
     chatBusy = true; $('#sendBtn').disabled = true;
     $('#chatInput').value = ''; autosize();
-    addMsg('user', text);
+    const mine = addMsg('user', text);
     const wait = document.createElement('div');
     wait.className = 'msg ai'; wait.innerHTML = '<div class="bubble"><span class="typing"><i></i><i></i><i></i></span></div>';
     $('#msgs').appendChild(wait); scrollDown();
@@ -3083,7 +3083,10 @@
       }
     } catch (e) {
       wait.remove();
-      addMsg('assistant', 'Sorry, that did not work: ' + e.message);
+      // v0.37: a failed message is not saved on the server. Do not count it, or syncChat() would wipe it off the screen
+      //        and it would look as if nothing was sent.
+      const failed = addMsg('assistant', 'Sorry, that did not work: ' + e.message);
+      delete mine.dataset.stored; delete failed.dataset.stored;
       dispatchEvent(new CustomEvent('sf:reply', { detail: 'Sorry, that did not work: ' + e.message }));   // the editor bar shows it too
       if (/Settings|set up/i.test(e.message)) $('#setupBanner').hidden = false;
     } finally {

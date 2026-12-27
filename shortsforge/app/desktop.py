@@ -47,6 +47,11 @@ def _redirect_streams(log_path) -> None:
             sys.stderr = handle
 
 
+APP_MODULES = ("assistant", "commandbook", "companion", "edits", "editortools", "findapi", "fuzzy", "jobs", "lan", "library",
+               "localai", "memory", "personas", "posttext", "prefs", "report", "retrieval", "router", "router_editor",
+               "server", "settings", "skills", "strips", "uiwords", "voice", "websearch", "appicon", "winfix", "winmodes")
+
+
 def _selftest(state, url: str) -> int:
     """Check that everything needed is inside this build. Returns 0 when all is fine."""
     lines, failed = [], False
@@ -159,6 +164,24 @@ def _selftest(state, url: str) -> int:
         check("text to speech voices", bool(names), ", ".join(names[:3]), required=False)
     except Exception as exc:                                       # noqa: BLE001
         check("text to speech voices", False, str(exc), required=False)
+
+    # v0.37: v0.35 and v0.36 shipped with the command reader left out, so no message worked. These two checks fail
+    #        the build if that can ever happen again. HOW TO IMPROVE: add new app files to APP_MODULES.
+    broken = []
+    for name in APP_MODULES:
+        try:
+            __import__(f"shortsforge.app.{name}")
+        except Exception as exc:                                   # noqa: BLE001
+            broken.append(f"{name} ({exc})")
+    check("every part of the app loads", not broken, "; ".join(broken))
+    try:
+        token = url.split("?t=")[1]
+        ask = urllib.request.Request(url.split("/?t=")[0] + "/api/chat", data=json.dumps({"text": "go to clips"}).encode(),
+                                     headers={"X-Token": token, "Content-Type": "application/json"})
+        answer = json.loads(urllib.request.urlopen(ask, timeout=30).read())
+        check("Forge answers a typed command", bool(answer.get("ui")), str(answer.get("reply", ""))[:60])
+    except Exception as exc:                                       # noqa: BLE001
+        check("Forge answers a typed command", False, str(exc))
 
     (state.out_dir / "selftest.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))

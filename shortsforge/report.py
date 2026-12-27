@@ -156,7 +156,7 @@ def build(state) -> str:
             timeline_ops.Draft(state.out_dir).load()))[:2500])
     except Exception as exc:
         parts.append(f"\n(editor summary unavailable: {exc})")
-    parts.append("\n=== For Claude ===\nThis is an error report from my ShortsForge app (repo DHARMAdr/Video-Ai). "
+    parts.append("\n=== For Claude ===\nThis is an error report from my ShortsForge app (repo DHARMAdr/Shortsforge). "
                  "Please find the cause of the errors above, fix the code, add a test that would have caught it, "
                  "update PROJECT.md, push to main and run the Windows build.")
     return scrub("\n".join(parts))

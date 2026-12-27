@@ -23,7 +23,7 @@ HOW TO IMPROVE:
 """
 
 import os
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))   # SPECPATH = the folder of this file
 
@@ -47,6 +47,7 @@ for package in ("faster_whisper", "ctranslate2", "av", "onnxruntime", "tokenizer
 
 hiddenimports += ["PIL", "PIL.Image", "shortsforge.cli", "shortsforge.pipeline", "shortsforge.calibrate",
                   "shortsforge.learn_profile", "shortsforge.llm"]
+hiddenimports += collect_submodules("shortsforge")   # v0.37: pack EVERY file of our own, also ones imported late
 
 a = Analysis(
     [os.path.join(ROOT, "shortsforge_app.py")],

@@ -711,7 +711,7 @@ def execute(intent: dict, toolbox, memory):
     if kind == "routine_run":
         steps = skills.all_routines(toolbox.state.out_dir).get(intent["name"])
         if not steps:
-            return f'I have no routine called "{intent['name']}". Say "list my routines".', actions
+            return f'I have no routine called "{intent["name"]}". Say "list my routines".', actions
         intents = [one for step in steps for one in (parse_many(step) or [])
                    if not str(one.get("intent", "")).startswith("routine")]
         if not intents:
