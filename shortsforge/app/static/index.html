@@ -1227,7 +1227,7 @@
    HOW: no border, no round blue ball, no shadow; the mic sits right next to the arrow; "live" = mic is ON (stays on). */
 .dock #dockForm .mic, .dock #dockForm button[type=submit], .dock.mini .mic, .dock.mini #dockForm button[type=submit] {
   border: 0 !important; box-shadow: none !important; background: transparent !important; color: var(--ink, inherit);
-  width: 30px !important; min-width: 30px !important; height: 30px !important; padding: 0 !important; border-radius: 8px; order: 0; animation: none; }
+  width: 34px !important; min-width: 34px !important; height: 34px !important; min-height: 34px !important; padding: 0 !important; border-radius: 8px; order: 0; animation: none; }
 .dock #dockForm .mic svg, .dock #dockForm button[type=submit] svg { width: 17px !important; height: 17px !important; }
 .dock #dockForm button[type=submit] { color: var(--leader, #2a7); }
 .dock #dockForm .mic:hover, .dock #dockForm button[type=submit]:hover { background: color-mix(in srgb, currentColor 12%, transparent) !important; }
@@ -1236,7 +1236,7 @@
 .mic.live { color: var(--kill, #d33) !important; background: color-mix(in srgb, var(--kill, #d33) 16%, transparent) !important; }
 .mic.live svg { animation: micglow 1.4s ease-in-out infinite; }
 @keyframes micglow { 50% { opacity: .45; } }
-#view-ask .composer .mic { border: 0 !important; box-shadow: none !important; background: transparent !important; width: 34px; min-width: 34px; height: 34px; }
+#view-ask .composer .mic { border: 0 !important; box-shadow: none !important; background: transparent !important; width: 40px; min-width: 40px; height: 40px; }
 #view-ask .composer .mic svg { width: 18px; height: 18px; }
 @media (prefers-reduced-motion: reduce) { .mic.live svg { animation: none; } }
 </style>
@@ -1300,6 +1300,35 @@
   .track .gapmark { position: absolute; top: 3px; height: 26px; box-sizing: border-box; border: 1px dashed currentColor; border-radius: 4px;
     opacity: .65; font-size: 11px; line-height: 24px; white-space: nowrap; overflow: hidden; padding-left: 4px; }
   .track .gapmark button { font-size: 11px; padding: 0 5px; margin-left: 6px; min-height: 0; line-height: 18px; }
+</style>
+<style id="v038-mic">
+/* v0.38 MIC BUTTON LOOK (appearance only). States come from voice.js as data-vstate on #mic and #dockMic:
+   off = grey, listening = green + rings + live bars, processing = purple spinning ring, speaking = blue pulsing bars,
+   error = red. Colour is never the only signal: the icon/bars/ring shape and the label (aria-label) change too.
+   --lvl (0..1) is the real microphone level. Only transform and opacity are animated (cheap, no layout jump). */
+.mic { width: 40px; height: 40px; min-width: 40px; min-height: 40px; flex: none; padding: 0; border-radius: 50%; --c: #6b7280; position: relative; isolation: isolate; color: var(--c) !important; overflow: visible; }
+.mic .vm-ico { display: grid; place-items: center; transition: opacity .2s, transform .2s; }
+.mic .vm-ico svg { width: 20px; height: 20px; }
+.mic .vm-bars { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 2px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+.mic .vm-bars i { width: 3px; height: 16px; border-radius: 2px; background: var(--c); transform: scaleY(.25); transform-origin: center; }
+.mic .vm-rings { position: absolute; inset: 4px; border-radius: 50%; pointer-events: none; opacity: 0; z-index: -1; }
+.mic[data-vstate="listening"] { --c: #12b981; }
+.mic[data-vstate="processing"] { --c: #8b5cf6; }
+.mic[data-vstate="speaking"] { --c: #159bd7; }
+.mic[data-vstate="error"] { --c: #e05252; }
+.mic[data-vstate="listening"] .vm-rings, .mic[data-vstate="speaking"] .vm-rings { opacity: 1; border: 2px solid var(--c); transform: scale(calc(1 + var(--lvl, 0) * .5)); box-shadow: 0 0 calc(6px + var(--lvl, 0) * 18px) var(--c); transition: transform .12s, box-shadow .12s; }
+.mic[data-vstate="processing"] .vm-rings { opacity: 1; border: 2px solid transparent; border-top-color: var(--c); animation: vmspin .9s linear infinite; }
+.mic[data-vstate="listening"] .vm-bars, .mic[data-vstate="speaking"] .vm-bars { opacity: 1; }
+.mic[data-vstate="listening"] .vm-ico, .mic[data-vstate="speaking"] .vm-ico { opacity: 0; transform: scale(.7); }
+.mic[data-vstate="listening"] .vm-bars i { transform: scaleY(calc(.25 + var(--lvl, 0) * (.6 + var(--k, 0) * .15))); transition: transform .08s; }
+.mic .vm-bars i:nth-child(1) { --k: 1; } .mic .vm-bars i:nth-child(2) { --k: 3; } .mic .vm-bars i:nth-child(3) { --k: 5; } .mic .vm-bars i:nth-child(4) { --k: 3; } .mic .vm-bars i:nth-child(5) { --k: 1; }
+.mic[data-vstate="speaking"] .vm-bars i { animation: vmtalk .8s ease-in-out infinite; }
+.mic[data-vstate="speaking"] .vm-bars i:nth-child(2) { animation-delay: .1s; } .mic[data-vstate="speaking"] .vm-bars i:nth-child(3) { animation-delay: .2s; }
+.mic[data-vstate="speaking"] .vm-bars i:nth-child(4) { animation-delay: .3s; } .mic[data-vstate="speaking"] .vm-bars i:nth-child(5) { animation-delay: .4s; }
+.mic.live:not([data-vstate="processing"]):not([data-vstate="speaking"]):not([data-vstate="error"]) { background: color-mix(in srgb, #12b981 14%, transparent) !important; }
+@keyframes vmspin { to { transform: rotate(360deg); } }
+@keyframes vmtalk { 50% { transform: scaleY(1); } 0%, 100% { transform: scaleY(.3); } }
+@media (prefers-reduced-motion: reduce) { .mic .vm-rings, .mic .vm-bars i { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
@@ -1923,6 +1952,20 @@
     <section>
       <h2>Assistant</h2>
       <p class="hint" style="margin:0">The assistant needs an AI to think with. Pick one. ShortsForge sends your chat to that AI. Nothing else leaves your PC unless you switch on web search below.</p>
+      <div class="stack" id="activeAIBox">
+        <label class="field"><span>Which AI is working now</span>
+          <select id="activeAI" aria-label="Main AI">
+            <option value="builtin">Personal AI (built into ShortsForge, offline)</option>
+            <option value="openai">Local AI (Ollama / LM Studio on this PC)</option>
+            <option value="anthropic">Cloud AI (Claude, needs an API key)</option>
+          </select></label>
+        <div class="row"><button type="button" id="activeAISave" class="primary">Save</button><span class="hint" id="activeAINow" role="status"></span></div>
+      </div>
+      <label class="field"><span>Voice language (what you speak to the microphone)</span>
+        <select id="voiceLang" aria-label="Voice language">
+          <option value="en-IN">English (India)</option><option value="en-US">English (US)</option><option value="en-GB">English (UK)</option>
+          <option value="hi-IN">Hindi</option><option value="auto">Auto-detect (may guess wrong)</option>
+        </select></label>
       <div class="seg" role="radiogroup" aria-label="Which AI">
         <label><input type="radio" name="prov" value="builtin">Built-in<small>free, offline</small></label>
         <label><input type="radio" name="prov" value="anthropic" checked>Claude<small>needs an API key</small></label>
@@ -3055,6 +3098,7 @@
     }
     if (chatBusy) { nextText = text; return; }                      // v0.33: said while busy: run it next
     chatBusy = true; $('#sendBtn').disabled = true;
+    dispatchEvent(new Event('sf:sending'));                         // v0.38: the mic button shows "understanding"
     $('#chatInput').value = ''; autosize();
     const mine = addMsg('user', text);
     const wait = document.createElement('div');
@@ -3489,6 +3533,7 @@
     try {
       const s = await api('/api/settings');
       $(`input[name=prov][value=${s.provider}]`).checked = true;
+      document.dispatchEvent(new CustomEvent('sf:settings-open', { detail: { provider: s.provider } }));
       $('#aKey').value = s.anthropic.api_key; $('#aModel').value = s.anthropic.model;
       $('#oUrl').value = s.openai.base_url; $('#oModel').value = s.openai.model; $('#oKey').value = s.openai.api_key;
       const preset = [...$('#oPreset').options].find(o => o.value === s.openai.base_url);
@@ -3615,5 +3660,39 @@
 })();
 </script>
 <!--EXTRA-SCRIPTS-->
+<script>
+/* v0.38 ONE VIDEO AT A TIME (Clips, Find, Teach, source preview).
+   WHY: starting a second clip left the first one playing, so 20 clips could all play together.
+   HOW: the "play" event does not bubble, but a CAPTURE listener on the document sees every video. When one starts,
+        every other video outside the editor is paused. The editor is skipped on purpose: its monitor and its picture
+        layers must play together. TO IMPROVE: also pause clip videos when you leave the Clips tab. */
+document.addEventListener('play', e => {
+  const now = e.target;
+  if (!(now instanceof HTMLVideoElement) || now.closest('#view-editor')) return;
+  document.querySelectorAll('video').forEach(v => { if (v !== now && !v.paused && !v.closest('#view-editor')) v.pause(); });
+}, true);
+</script>
+<script>
+/* v0.38 Settings: (1) pick the MAIN AI with a dropdown + Save, (2) pick the language you speak.
+   The three choices are the same three providers the radio buttons use (builtin / openai / anthropic), so nothing else changes.
+   "Which AI is working now" shows the saved choice. TO IMPROVE: show a green dot when that AI is really reachable. */
+(() => {
+  const $ = s => document.querySelector(s), names = { builtin: 'Personal AI', openai: 'Local AI', anthropic: 'Cloud AI (Claude)' };
+  const sel = $('#activeAI'), now = $('#activeAINow'), lang = $('#voiceLang');
+  try { lang.value = localStorage.getItem('sf-vlang') || 'en-IN'; } catch (e) {}
+  lang.addEventListener('change', () => { try { localStorage.setItem('sf-vlang', lang.value); } catch (e) {} });
+  const show = p => { sel.value = p; now.textContent = 'Working now: ' + (names[p] || p); const r = document.querySelector(`input[name=prov][value=${p}]`); if (r) { r.checked = true; r.dispatchEvent(new Event('change')); } };
+  sel.addEventListener('change', () => { const r = document.querySelector(`input[name=prov][value=${sel.value}]`); if (r) { r.checked = true; r.dispatchEvent(new Event('change')); } now.textContent = 'Not saved yet. Press Save.'; });
+  document.querySelectorAll('input[name=prov]').forEach(r => r.addEventListener('change', () => { if (r.checked) sel.value = r.value; }));
+  $('#activeAISave').addEventListener('click', async () => {
+    try {
+      const res = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Token': window.SF.token }, body: JSON.stringify({ provider: sel.value }) });
+      const data = await res.json(); if (!res.ok) throw new Error(data.error || res.statusText);
+      show(data.provider || sel.value); now.textContent = 'Saved. Working now: ' + (names[sel.value] || sel.value);
+    } catch (e) { now.textContent = 'Could not save: ' + e.message; }
+  });
+  document.addEventListener('sf:settings-open', e => show(e.detail.provider));
+})();
+</script>
 </body>
 </html>

@@ -1355,7 +1355,11 @@ def make_server(state: AppState, port: int = 0, lan: bool = False) -> ThreadingH
             if not 0 < length <= voice.MAX_AUDIO:
                 self.close_connection = True
                 raise ValueError("The recording is empty or too long.")
-            return self._json({"text": voice.transcribe_audio(self.rfile.read(length))})
+            # v0.38: the page says which language you speak (?lang=en-IN) and whether this is the quick live pass (?partial=1)
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            return self._json({"text": voice.transcribe_audio(
+                self.rfile.read(length), language=(query.get("lang") or ["en"])[0],
+                partial=(query.get("partial") or ["0"])[0] == "1")})
 
         def _voiceover(self):
             """A voiceover recording (raw bytes from the microphone) -> saved as an .m4a sound -> {"path", "duration"}.

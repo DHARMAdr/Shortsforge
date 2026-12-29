@@ -9,8 +9,31 @@
   const mics = [$('#mic'), $('#dockMic')], state = $('#micState');
   // the words go to the command bar when it is showing, otherwise to the chat box
   const target = () => ($('#dock').hidden ? $('#chatInput') : $('#dockInput'));
-  // an SVG microphone (square while recording) instead of an emoji, so it looks the same everywhere
-  const micText = t => mics.forEach(m => { m.innerHTML = SF.icons.svg(t === '■' ? 'square' : 'mic'); m.setAttribute('data-iconed', '1'); /* icons.js must not add a second icon */ m.setAttribute('aria-pressed', t === '■' ? 'true' : 'false'); });
+  // v0.38 MIC LOOK (from "Reusable Voice Assistant Button" plan, appearance only). ONE state at a time:
+  //   off | listening | processing | speaking | error   -> set as data-vstate on the mic buttons (CSS does the rest).
+  // WHY: a plain square told you nothing. Now colour + icon + a word (for screen readers) all change together.
+  // HOW: the buttons hold an icon, 2 rings and 5 bars. CSS draws them per state; --lvl (0..1) = real microphone level.
+  // This code ONLY changes how the button looks. Recording / recognition below is untouched.
+  // TO IMPROVE: drive the speaking bars from the speaker's real audio when a TTS engine that exposes it is added.
+  const LABELS = { off: 'Microphone off. Click to turn on', listening: 'Listening. Click to turn off', processing: 'Understanding your command',
+                   speaking: 'Forge is speaking. Talk to interrupt', error: 'Microphone problem. Click to try again' };
+  let vstate = 'off', vtimer = 0;
+  const bars = '<span class="vm-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="vm-rings" aria-hidden="true"></span>';
+  const setVState = (name, hold) => {
+    clearTimeout(vtimer); vstate = name;
+    mics.forEach(m => { m.dataset.vstate = name; m.setAttribute('aria-label', LABELS[name]); m.title = LABELS[name]; m.setAttribute('aria-pressed', name === 'listening' || name === 'speaking' ? 'true' : 'false'); });
+    if (name === 'error') vtimer = setTimeout(() => setVState(hands ? 'listening' : 'off'), hold || 3500);
+    if (name === 'off') setLevel(0);
+  };
+  const setLevel = v => mics.forEach(m => m.style.setProperty('--lvl', String(Math.max(0, Math.min(1, v)).toFixed(2))));
+  const micText = t => {                                    // old calls: '■' = listening, anything else = off
+    mics.forEach(m => { if (!m.querySelector('.vm-bars')) { m.innerHTML = '<span class="vm-ico">' + SF.icons.svg('mic') + '</span>' + bars; m.setAttribute('data-iconed', '1'); } });
+    if (vstate === 'processing' || vstate === 'speaking' || vstate === 'error') { if (t !== '■') return; }
+    setVState(t === '■' ? 'listening' : 'off');
+  };
+  // language you speak (Settings > Voice language). Locked on purpose: guessing the language caused the gibberish.
+  const lang = () => store('sf-vlang') || 'en-IN';
+  const langCode = () => (lang() === 'auto' ? '' : lang());
   let recorder = null, stream = null, audio = null, timer = 0;
   // v0.32 HANDS-FREE: one click turns the mic ON and it STAYS on (every tab) until you click it OFF.
   // WHY: it used to switch off after each command. HOW: `hands` remembers you want it on; after each sentence is
@@ -55,7 +78,7 @@
     if (!SR) return false;
     const input = target(), base = input.value ? input.value.replace(/\s+$/, '') + ' ' : '';
     let finalText = '', failed = false;
-    live = new SR(); live.continuous = true; live.interimResults = true; live.lang = navigator.language || 'en-US';
+    live = new SR(); live.continuous = true; live.interimResults = true; live.lang = lang() === 'auto' ? (navigator.language || 'en-US') : lang();
     let got = false, watchdog = setTimeout(() => { if (!got && live) { useRecorder(); live.abort(); } }, 8000);
     live.onresult = e => {
       got = true; silentTries = 0;
@@ -64,7 +87,7 @@
       const heard = finalText + interim;
       if (talking()) {                                        // v0.33: you spoke over Forge
         if (SFSpeech.isEcho(heard, spoken)) { finalText = ''; return; }   // it only heard itself
-        if (heard.trim().split(/\s+/).length >= 2 || SFSpeech.isStop(heard)) hush();
+        if (heard.trim().length >= 3 || SFSpeech.isStop(heard)) hush();      // v0.38: even one word interrupts Forge
         else return;
       }
       input.value = base + heard; input.dispatchEvent(new Event('input'));
@@ -72,7 +95,7 @@
     live.onerror = e => {
       if (hands && (e.error === 'no-speech' || e.error === 'aborted')) return;   // quiet moment: onend restarts it
       failed = true; live = null; micText('🎤'); clearTimeout(watchdog);
-      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { hands = false; showOn(); say('Microphone blocked. Allow it in Windows Settings > Privacy > Microphone.'); return; }
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { hands = false; showOn(); say('Microphone blocked. Allow it in Windows Settings > Privacy > Microphone.'); setVState('error', 6000); return; }
       say('Live typing is not available (' + e.error + '). Recording instead.'); window.__sfLiveFailed = true;
       if (hands) setTimeout(start, 300); };
     live.onend = () => { clearTimeout(watchdog); if (failed) return; if (!got && ++silentTries >= 2) useRecorder(); live = null; micText(hands ? '■' : '🎤'); say(hands ? 'Mic is ON. Click it again to turn it off.' : ''); input.focus();
@@ -87,7 +110,7 @@
   // v0.33: what Forge is saying now (to ignore its own voice) and a way to make it quiet.
   let spoken = '';
   const talking = () => !!(window.speechSynthesis && speechSynthesis.speaking);
-  const hush = () => { if (window.speechSynthesis) speechSynthesis.cancel(); };
+  const hush = () => { if (window.speechSynthesis) speechSynthesis.cancel(); if (vstate === 'speaking') setVState(hands ? 'listening' : 'off'); };
   document.addEventListener('keydown', e => { if (e.key === 'Escape') hush(); });
 
   function stop() { if (live) { live.stop(); return; } if (recorder && recorder.state !== 'inactive') recorder.stop(); }
@@ -98,20 +121,24 @@
       say('This browser does not allow the microphone here (phones need a secure address). Use the microphone key on your phone keyboard instead.');
       return;
     }
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
     catch (e) {
       say(e.name === 'NotFoundError' ? 'No microphone was found.' : 'Microphone blocked. Press Allow when asked, and check Windows Settings > Privacy > Microphone.');
-      return;
+      setVState('error', 6000); hands = false; showOn(); return;
     }
     const chunks = [];
-    recorder = new MediaRecorder(stream);
+    // v0.38 LIVE TYPING OFFLINE: while you talk, the sound so far is sent every ~1.4 s for a quick pass and the words
+    // appear in the box at once (then the careful final pass replaces them). Only one request at a time.
+    const box = target(), baseText = box.value ? box.value.replace(/\s+$/, '') + ' ' : '';
+    let partialTimer = 0, busy = false, seen = 0, active = true;
+    recorder = new MediaRecorder(stream, MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? { mimeType: 'audio/webm;codecs=opus' } : undefined);
     recorder.ondataavailable = e => chunks.push(e.data);
     recorder.onstop = async () => {
-      clearInterval(timer); stream.getTracks().forEach(t => t.stop()); if (audio) audio.close();
+      active = false; clearInterval(partialTimer); clearInterval(timer); setLevel(0); stream.getTracks().forEach(t => t.stop()); if (audio) audio.close();
       micText(hands ? '■' : '🎤'); recorder = null;
       say('Writing down what you said...');
       try {
-        const res = await fetch('/api/voice', { method: 'POST', headers: { 'X-Token': SF.token }, body: new Blob(chunks) });
+        clearInterval(partialTimer); const res = await fetch('/api/voice?lang=' + encodeURIComponent(langCode() || 'auto'), { method: 'POST', headers: { 'X-Token': SF.token }, body: new Blob(chunks) });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || res.statusText);
         if (!data.text) { say(hands ? 'Mic is ON.' : 'I did not catch any words. Try again, a bit closer to the microphone.'); if (hands) listenAgain(); return; }
@@ -119,14 +146,24 @@
         hush();
         say('');
         const input = target();
-        input.value = (input.value ? input.value + ' ' : '') + data.text;
+        input.value = baseText + data.text;                      // replaces the live (quick) text with the careful result
         input.dispatchEvent(new Event('input'));
         if (hands || $("#vSend").checked) { const text = input.value; setTimeout(() => { if (input.value === text) { input.value = ''; SF.send(text); } }, hands ? 200 : 900); } else input.focus();
         if (hands) listenAgain();   // the words stay visible in the box for a moment, then run
       } catch (e) { say(e.message); if (hands) listenAgain(); }
     };
-    recorder.start();
+    recorder.start(400);                                   // a piece every 0.4 s so we can send "the sound so far"
     micText('■');
+    partialTimer = setInterval(async () => {
+      if (busy || !active || chunks.length === seen || chunks.length < 3 || !recorder || recorder.state !== 'recording') return;
+      busy = true; seen = chunks.length;
+      try {
+        const res = await fetch('/api/voice?partial=1&lang=' + encodeURIComponent(langCode() || 'auto'), { method: 'POST', headers: { 'X-Token': SF.token }, body: new Blob(chunks.slice()) });
+        const data = await res.json();
+        if (active && recorder && data.text && !(talking() && SFSpeech.isEcho(data.text, spoken))) { box.value = baseText + data.text; box.dispatchEvent(new Event('input')); }
+      } catch (e) { /* the final pass will report a real problem */ }
+      busy = false;
+    }, 1400);
     say('Listening... press ■ when you are done.');
     // stop by itself: 2 seconds of quiet after you have spoken, or 60 seconds in total
     audio = new AudioContext();
@@ -138,16 +175,17 @@
     timer = setInterval(() => {
       meter.getFloatTimeDomainData(samples);
       const level = Math.sqrt(samples.reduce((s, x) => s + x * x, 0) / samples.length);
+      setLevel(Math.min(1, level * 6));                                   // the real microphone level drives the button animation
       // v0.33 BARGE-IN: while Forge talks, only a clearly louder, longer sound (you) counts and stops it.
       if (talking()) {
-        loud = level > 0.07 ? loud + 1 : 0;
+        loud = level > 0.04 ? loud + 1 : 0;
         if (loud < 2) return;
         hush(); spoke = true;
       }
       floor = Math.min(floor, level);                                   // the quietest moment = room noise
       if (level > Math.max(0.008, Math.min(0.025, floor * 3))) { spoke = true; quiet = 0; } else quiet += 0.2;
       total += 0.2;
-      if ((spoke && quiet > 2) || total > 60) stop();
+      if ((spoke && quiet > (hands ? 1.2 : 2)) || total > 60) stop();
     }, 200);
   }
   mics.forEach(m => m.addEventListener('click', () => {
@@ -156,10 +194,15 @@
   }));
 
   // read answers aloud (uses the voices that come with Windows)
+  addEventListener('sf:sending', () => { if (vstate !== 'error') setVState('processing'); });   // command sent, waiting for Forge
   addEventListener('sf:reply', e => {
+    if (vstate === 'processing') setVState(hands ? 'listening' : 'off');
     if (!$('#vSpeak').checked || !window.speechSynthesis) return;
     speechSynthesis.cancel();
     spoken = SFSpeech.shortSpoken(e.detail);                 // v0.33: only the main point is read
-    speechSynthesis.speak(new SpeechSynthesisUtterance(spoken));
+    const u = new SpeechSynthesisUtterance(spoken);
+    u.onstart = () => setVState('speaking');                 // switch to SPEAKING only when playback really begins
+    u.onend = u.onerror = () => { if (vstate === 'speaking') setVState(hands ? 'listening' : 'off'); };
+    speechSynthesis.speak(u);
   });
 })();

@@ -592,41 +592,77 @@ _SEQ_WORDS = re.compile(r"\s*(?:[,;]\s*)?\b(?:and then|and after that|after that
 _SOFT_WORDS = re.compile(r"\s*(?:,\s*and|,|\band\b)\s+", re.I)
 
 
+_FILLER = re.compile(r"^(?:(?:uh+|um+|hmm+|okay|ok|so|hey forge|hi forge|forge|please|can you|could you|would you|i want you to|i need you to|i would like you to)[ ,]+)+", re.I)
+
+
+def _clean_part(part: str) -> str:
+    """Remove spoken fillers ("uh", "please", "can you") from the start of a piece."""
+    return _FILLER.sub("", part.strip(" ,.;!?")).strip(" ,.;!?")
+
+
+def _parse_piece(part: str):
+    """One piece of a spoken sentence -> an intent, trying the cleaned and the typo-fixed wording."""
+    for candidate in (part, _clean_part(part)):
+        if candidate:
+            found = parse(candidate)
+            if found is not None:
+                return found
+    try:
+        from . import fuzzy
+        for variant in fuzzy.variants(_clean_part(part)):
+            found = parse(variant)
+            if found is not None:
+                return found
+    except Exception:                                   # noqa: BLE001  (fuzzy is only a helper)
+        pass
+    return None
+
+
 def split_commands(text: str):
-    """Return a list of command parts (2 or more) when the message holds several known commands, else None."""
+    """Return a list of pieces (2 or more) when the message holds several commands, else None.
+    v0.38: a message with a clear "then / and then / ;" is split when AT LEAST HALF the pieces are known commands
+    (the unknown ones are reported back instead of the whole message failing). A plain "and" / "," needs EVERY piece known."""
     raw = " ".join(str(text or "").split())
     if len(raw) < 6 or len(raw) > 600:
         return None
-    for splitter in (_SEQ_WORDS, _SOFT_WORDS):
+    for splitter, strict in ((_SEQ_WORDS, False), (_SOFT_WORDS, True)):
         parts = [p.strip(" ,.;!?") for p in splitter.split(raw)]
         parts = [p for p in parts if p]
         if len(parts) < 2 or len(parts) > 6:
             continue
-        if all(parse(p) is not None for p in parts):
+        known = sum(1 for p in parts if _parse_piece(p) is not None)
+        if known == len(parts) or (not strict and known >= 1 and known * 2 >= len(parts)) or (strict and known >= 2 and known >= len(parts) - 1):
             return parts
     return None
 
 
 def parse_many(text: str):
     """Return a list of intents (one or more), or None when nothing is understood.
-    A clear "then" sentence is split first; a plain sentence is read whole first."""
-    # Try splitting first: it only succeeds when EVERY piece is a known command, so a normal sentence is safe.
-    routine = skills.request(text)                       # v0.35: "make a routine: a then b" is ONE message
+    Unknown pieces of a longer sentence become {"intent": "unknown", "text": piece}."""
+    # v0.35: "make a routine called x: a then b" is ONE message. Never split it.
+    routine = skills.request(text)
     if routine:
         return [routine]
     parts = split_commands(text)
     if parts is None:
         whole = parse(text)
+        if whole is None:
+            whole = _parse_piece(text)                  # fillers / typos in a single command
         return [whole] if whole is not None else None
-    if parts is None:
-        return None
-    return [parse(p) for p in parts]
+    out = []
+    for piece in parts:
+        found = _parse_piece(piece)
+        out.append(found if found is not None else {"intent": "unknown", "text": piece})
+    return out
 
 
 def execute_many(intents, toolbox, memory):
     """Run several intents in order. Joins the replies; stops after a part that fails to start."""
     replies, actions = [], []
     for number, intent in enumerate(intents, 1):
+        if intent.get("intent") == "unknown":
+            replies.append(f"{number}. I did not understand \"{intent['text']}\", so I skipped it.")
+            continue
         reply, acts = execute(intent, toolbox, memory)
         actions.extend(acts)
         replies.append(f"{number}. {reply}" if len(intents) > 1 else reply)
