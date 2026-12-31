@@ -1,0 +1,27 @@
+/* Voice assistant button look (plan section 3). Only transform + opacity are animated (cheap). Hit area 44x44 or more.
+   States: off grey, listening green rings + live bars, processing purple spinner, speaking blue bars, interrupted amber, error red. */
+.va-root { position: fixed; z-index: 2147483000; display: flex; flex-direction: column; align-items: center; gap: 6px; font: 13px system-ui, sans-serif; }
+.va-root[data-pos="bottom-right"] { right: 20px; bottom: 20px; } .va-root[data-pos="bottom-left"] { left: 20px; bottom: 20px; }
+.va-root[data-pos="top-right"] { right: 20px; top: 20px; }       .va-root[data-pos="top-left"] { left: 20px; top: 20px; }
+.va-btn { --c: #8b93a7; --lvl: 0; position: relative; width: 52px; height: 52px; min-width: 44px; min-height: 44px; border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--c) 55%, transparent); background: #171a22; color: var(--c); cursor: pointer; display: grid; place-items: center;
+  transition: color .2s, border-color .2s, transform .15s; touch-action: none; }
+.va-root[data-size="small"] .va-btn { width: 44px; height: 44px; } .va-root[data-size="large"] .va-btn { width: 64px; height: 64px; }
+.va-btn:hover { transform: scale(1.05); } .va-btn:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.va-rings, .va-bars { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .2s; }
+.va-rings::before, .va-rings::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--c);
+  transform: scale(calc(1 + var(--lvl) * .5)); opacity: .5; }
+.va-bars { display: flex; align-items: center; justify-content: center; gap: 3px; }
+.va-bars i { width: 3px; height: 8px; border-radius: 2px; background: var(--c); transform: scaleY(calc(.6 + var(--lvl) * 2.2)); transition: transform .08s; }
+.va-bars i:nth-child(2n) { transform: scaleY(calc(.4 + var(--lvl) * 3)); }
+.va-btn[data-vstate="listening"] { --c: #34d399; } .va-btn[data-vstate="processing"] { --c: #8b7cf6; }
+.va-btn[data-vstate="speaking"] { --c: #38bdf8; }  .va-btn[data-vstate="interrupted"] { --c: #f5b84a; }
+.va-btn[data-vstate="error"] { --c: #f87171; }      .va-btn[data-vstate="requesting_permission"] { --c: #cbd0dc; }
+.va-btn[data-vstate="listening"] .va-rings, .va-btn[data-vstate="speaking"] .va-rings { opacity: 1; }
+.va-btn[data-vstate="listening"] .va-bars, .va-btn[data-vstate="speaking"] .va-bars { opacity: 1; }
+.va-btn[data-vstate="listening"] svg, .va-btn[data-vstate="speaking"] svg { opacity: .0; }
+.va-btn[data-vstate="processing"]::after, .va-btn[data-vstate="requesting_permission"]::after { content: ""; position: absolute; inset: -4px; border-radius: 50%;
+  border: 3px solid transparent; border-top-color: var(--c); animation: va-spin 0.9s linear infinite; }
+.va-status { color: #aab1c3; background: #11141bcc; padding: 3px 9px; border-radius: 10px; max-width: 240px; text-align: center; }
+@keyframes va-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .va-btn, .va-bars i { transition: none; } .va-btn::after { animation: none; } }

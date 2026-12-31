@@ -636,9 +636,17 @@ def split_commands(text: str):
     return None
 
 
+# v0.39: sentences that Forge itself says ("I have opened the clips tab", "The rest is on screen"). If the microphone
+# hears them back from the speakers they must never run as commands.
+_ANSWER_LIKE = re.compile(r"^(?:i have |i ve |i just |i did |i opened |i switched |i found |i could not |i did not |here is |here are |"
+                          r"the rest is on screen|done i |sorry that did not work)")
+
+
 def parse_many(text: str):
     """Return a list of intents (one or more), or None when nothing is understood.
     Unknown pieces of a longer sentence become {"intent": "unknown", "text": piece}."""
+    if _ANSWER_LIKE.match(" ".join(str(text or "").lower().split())):
+        return None                                    # v0.39: that is Forge's own answer heard back, not a command
     # v0.35: "make a routine called x: a then b" is ONE message. Never split it.
     routine = skills.request(text)
     if routine:

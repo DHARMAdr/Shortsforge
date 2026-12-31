@@ -8,9 +8,13 @@
   const STOP = /^(?:(?:hey |ok |okay )?(?:forge |jarvis |ultron )?)(?:stop|stop it|stop talking|stop speaking|stop reading|be quiet|quiet|shut up|hush|enough|thats enough|that s enough)(?: please| forge| now)?$/;
   const isStop = t => STOP.test(words(t).join(' '));
   // Echo: most of what was heard is in what Forge is saying right now, so it is the speakers, not you.
-  const isEcho = (heard, spoken) => {
+  // v0.39: `strict` = the check made right after Forge spoke. The speakers + room make the words come out a little wrong,
+  // so a lower share (50 %, at least 3 words) already counts as "this is Forge, not you".
+  const isEcho = (heard, spoken, strict) => {
     const h = words(heard), s = new Set(words(spoken));
-    return h.length > 0 && s.size > 0 && h.filter(w => s.has(w)).length / h.length >= 0.7;
+    if (!h.length || !s.size) return false;
+    const share = h.filter(w => s.has(w)).length / h.length;
+    return share >= 0.7 || (!!strict && h.length >= 3 && share >= 0.5);
   };
   // Read only the main point: the first line or two sentences. Lists and long details stay on screen.
   const shortSpoken = reply => {

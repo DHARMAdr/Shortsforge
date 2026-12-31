@@ -1,10 +1,10 @@
-# ShortsForge - Full Source (v0.38.0)
+# ShortsForge - Full Source (v0.39.0)
 
-Every text file of the repository, one after another. Each file starts with `### FILE: path` followed by a four-backtick code block. To re-create the project: save the script below as `extract.py` and run it. Binary assets (icons, ffmpeg, models) are fetched/built by `packaging/fetch_assets.py` and the workflow. `PROJECT.md` (the long history) is in the repo; see also `ShortsForge-Rebuild-Guide-v0.38.md`.
+Every text file of the repository, one after another. Each file starts with `### FILE: path` followed by a four-backtick code block. To re-create the project: save the script below as `extract.py` and run it. Binary assets (icons, ffmpeg, models) are fetched/built by `packaging/fetch_assets.py` and the workflow. `PROJECT.md` (the long history) is in the repo; see also `ShortsForge-Rebuild-Guide-v0.39.md`.
 
 ## Extractor
 ```python
-# extract.py  -  run:  python extract.py ShortsForge-Full-Source-v0.38.md  out_folder
+# extract.py  -  run:  python extract.py ShortsForge-Full-Source-v0.39.md  out_folder
 import re, sys, pathlib
 text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"); out = pathlib.Path(sys.argv[2])
 for m in re.finditer(r"^### FILE: (.+?)\n`{4}[a-z]*\n(.*?)\n`{4}\n", text, re.S | re.M):
@@ -12,7 +12,7 @@ for m in re.finditer(r"^### FILE: (.+?)\n`{4}[a-z]*\n(.*?)\n`{4}\n", text, re.S 
     target.write_text(m.group(2) + "\n", encoding="utf-8"); print("wrote", target)
 ```
 
-## Files (260)
+## Files (278)
 - .github/workflows/build-macos.yml
 - .github/workflows/build-windows.yml
 - .github/workflows/test-ai-model.yml
@@ -38,6 +38,18 @@ for m in re.finditer(r"^### FILE: (.+?)\n`{4}[a-z]*\n(.*?)\n`{4}\n", text, re.S 
 - install_windows.bat
 - make_shorts.bat
 - make_valorant.bat
+- packages/voice-assistant/README.md
+- packages/voice-assistant/adapters/shortsforge-adapter.js
+- packages/voice-assistant/package.json
+- packages/voice-assistant/src/audio.js
+- packages/voice-assistant/src/controller.js
+- packages/voice-assistant/src/index.d.ts
+- packages/voice-assistant/src/index.js
+- packages/voice-assistant/src/providers.js
+- packages/voice-assistant/src/states.js
+- packages/voice-assistant/src/ui.js
+- packages/voice-assistant/src/voice-assistant.css
+- packages/voice-assistant/tests/voice.test.js
 - packaging/PORTABLE-README.txt
 - packaging/SIGNING.md
 - packaging/ShortsForge.mac.spec
@@ -249,6 +261,7 @@ for m in re.finditer(r"^### FILE: (.+?)\n`{4}[a-z]*\n(.*?)\n`{4}\n", text, re.S 
 - tests/test_v0371_workflow.py
 - tests/test_v037_build_safety.py
 - tests/test_v038.py
+- tests/test_v039.py
 - tests/ui/check_interact.py
 - tests/ui/check_layout.py
 - tests/ui/run_ui_checks.py
@@ -273,6 +286,11 @@ for m in re.finditer(r"^### FILE: (.+?)\n`{4}[a-z]*\n(.*?)\n`{4}\n", text, re.S 
 - third_party/openjarvis_skills/topic-research.toml
 - third_party/openjarvis_skills/translate-doc.toml
 - third_party/openjarvis_skills/web-summarize.toml
+- tools/voice_mock/README.md
+- tools/voice_mock/jsgf.py
+- tools/voice_mock/split_probe.py
+- tools/voice_mock/tts.py
+- tools/voice_mock/voice_mock.py
 
 ### FILE: .github/workflows/build-macos.yml
 ````
@@ -2574,6 +2592,646 @@ echo Finished. Look inside the "output" folder (report.md lists every kill found
 pause
 ````
 
+### FILE: packages/voice-assistant/README.md
+````
+# @shortsforge/voice-assistant
+
+A reusable voice assistant button and engine, built from `Reusable_Voice_Assistant_Button_Plan.md`.
+Plain JavaScript (no framework). Types for TypeScript users are in `src/index.d.ts`.
+
+## The four layers (plan section 4)
+| Layer | File | Job |
+|---|---|---|
+| A. UI | `src/ui.js`, `src/voice-assistant.css` | Draws the button, shows state, forwards clicks. Never opens a microphone. |
+| B. Controller | `src/controller.js`, `src/states.js` | Owns the ONE state machine, sessions, cancel and cleanup. |
+| C. Providers | `src/providers.js`, `src/audio.js` | Microphone -> sentences (voice detector), speech output. Swappable. |
+| D. Host adapter | `adapters/shortsforge-adapter.js` | The only place that knows the app. Turns text into an answer. |
+
+## Use it
+```js
+import { VoiceAssistantController, PcmListener, BrowserSpeaker, createVoiceButton } from './src/index.js';
+import { shortsforgeAdapter, whisperTranscribe } from './adapters/shortsforge-adapter.js';
+const speaker = new BrowserSpeaker();
+const listener = new PcmListener({ transcribe: whisperTranscribe({ token }), speakerState: () => speaker });
+const controller = new VoiceAssistantController({ listener, speaker, adapter: shortsforgeAdapter({ token }) });
+createVoiceButton(controller);          // plus <link rel="stylesheet" href="src/voice-assistant.css">
+```
+For another app, write a new adapter (`handleCommand(command, signal) -> {text}`) and a `transcribe(wav)` function.
+
+## What is built in
+* States: off, requesting_permission, listening, processing, speaking, interrupted, error. Invalid moves are ignored.
+* One microphone, opened once, cut into sentences with 0.5 s of pre-roll (first word is kept).
+* Silence, clicks and noise are never sent to the speech engine.
+* Half-duplex: the assistant's own voice is not heard as a command; a clearly louder voice interrupts it (barge-in).
+* Echo guard: text that looks like the assistant's last answers is dropped right after it spoke.
+* Old sessions cannot update the UI (session counter + AbortController).
+* Real microphone level drives the rings/bars (`--lvl`). `prefers-reduced-motion` respected. Hit area 44 px or more.
+
+## Tests
+`node --test packages/voice-assistant/tests/*.test.js` (state machine, voice detector, half-duplex, echo guard, controller with fake providers).
+
+## Honest limits / how to improve
+* The ShortsForge app (`shortsforge/app/static/voice.js`) contains the same algorithm inline and does not import this package yet.
+  Next step: serve `packages/voice-assistant/src` as static files and replace the inline code with the imports above.
+* Output level is a visual only (browser speech has no readable audio); a real TTS stream could be analysed with Web Audio.
+* No wake word yet. No settings panel in the package (language, noise) yet.
+````
+
+### FILE: packages/voice-assistant/adapters/shortsforge-adapter.js
+````
+// Host adapter for ShortsForge (plan layer D). The voice package knows NOTHING about clips or editors; this small file is
+// the only place that talks to the ShortsForge server. The server (router.py) decides what a command means and what is allowed.
+export function shortsforgeAdapter({ token, view = () => 'ask' }) {
+  return {
+    async handleCommand(command, signal) {
+      const res = await fetch('/api/chat', { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'X-Token': token },
+        body: JSON.stringify({ text: command.text, context: { view: view() } }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      return { text: data.reply || '', shouldSpeak: true };
+    },
+  };
+}
+// Sends a recorded sentence (WAV bytes) to Whisper on the PC and returns the words.
+export function whisperTranscribe({ token, lang = 'en' }) {
+  return async wav => {
+    const res = await fetch('/api/voice?lang=' + encodeURIComponent(lang), { method: 'POST', headers: { 'X-Token': token }, body: wav });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    return data.text || '';
+  };
+}
+````
+
+### FILE: packages/voice-assistant/package.json
+````
+{
+  "name": "@shortsforge/voice-assistant",
+  "version": "0.1.0",
+  "description": "Reusable voice assistant button + engine (state machine, listener, speech output, audio-reactive UI). No framework needed.",
+  "type": "module",
+  "main": "src/index.js",
+  "types": "src/index.d.ts",
+  "files": ["src", "adapters", "README.md"],
+  "scripts": { "test": "node --test tests/*.test.js" },
+  "license": "MIT"
+}
+````
+
+### FILE: packages/voice-assistant/src/audio.js
+````
+// Small pure helpers for sound. No browser needed, so they are easy to test with `node --test`.
+
+// Loudness of one piece of sound (RMS = root mean square), 0..1.
+export function rms(samples) {
+  if (!samples || !samples.length) return 0;
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+  return Math.sqrt(sum / samples.length);
+}
+
+// Smooth a jumpy level so the animation does not flicker (plan section 9): new = old * 0.75 + current * 0.25
+export function smooth(previous, current, keep = 0.75) { return previous * keep + current * (1 - keep); }
+
+// Float32 pieces -> 16-bit WAV bytes (an ArrayBuffer). Whisper and ffmpeg both read this.
+export function wavFromFrames(frames, rate) {
+  let total = 0;
+  for (const f of frames) total += f.length;
+  const buffer = new ArrayBuffer(44 + total * 2);
+  const view = new DataView(buffer);
+  const text = (at, t) => { for (let i = 0; i < t.length; i++) view.setUint8(at + i, t.charCodeAt(i)); };
+  text(0, 'RIFF'); view.setUint32(4, 36 + total * 2, true); text(8, 'WAVE'); text(12, 'fmt ');
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  text(36, 'data'); view.setUint32(40, total * 2, true);
+  let at = 44;
+  for (const f of frames) for (let i = 0; i < f.length; i++) {
+    const x = Math.max(-1, Math.min(1, f[i]));
+    view.setInt16(at, x < 0 ? x * 32768 : x * 32767, true); at += 2;
+  }
+  return buffer;
+}
+
+// Segmenter - cuts a stream of sound pieces into SENTENCES (this is the "voice detector").
+//   * keeps `preRollSeconds` of sound from BEFORE the voice began, so the first word is not lost
+//   * ignores pieces that are too short or too quiet (that is noise, not speech)
+//   * half-duplex: while the assistant speaks (`setSpeaking(true)`) nothing is captured, unless a clearly LOUDER voice
+//     (the user) goes on for a few pieces - that is a "barge-in"
+// push(frame, level, peak) returns events: {type:'start'} | {type:'barge'} | {type:'sentence', frames, voiced, peak, near}
+export class Segmenter {
+  constructor({ frameSeconds = 0.04, preRollSeconds = 0.5, quietEnd = 1.0, maxSeconds = 30, minVoiced = 0.35,
+                minPeak = 0.03, cooldownMs = 800, now = () => Date.now() } = {}) {
+    Object.assign(this, { frameSeconds, quietEnd, maxSeconds, minVoiced, minPeak, cooldownMs, now });
+    this.preMax = Math.ceil(preRollSeconds / frameSeconds);
+    this.floor = 0.01; this.pre = []; this.cap = null; this.on = 0; this.barge = 0;
+    this.speaking = false; this.endedAt = 0;
+  }
+  setSpeaking(value) { if (this.speaking && !value) this.endedAt = this.now(); this.speaking = value; }
+  cooling() { return this.now() - this.endedAt < this.cooldownMs; }
+  nearSpeech() { return this.speaking || this.now() - this.endedAt < 2500; }
+  threshold() { return Math.max(0.015, this.floor * 3.5); }
+  bargeThreshold() { return Math.max(0.05, this.floor * 8); }
+
+  push(frame, level, peak = level) {
+    const out = [];
+    const busy = this.speaking || this.cooling();
+    if (!this.cap && !busy) {                              // learn the room noise only while nothing is happening
+      if (level < this.floor * 2.5 + 0.004) this.floor = this.floor * 0.95 + level * 0.05;
+      else this.floor = Math.min(0.06, this.floor + 0.0003);
+    }
+    if (!(this.cap && this.cap.barged) && busy) {          // HALF-DUPLEX
+      this.pre.push(frame); if (this.pre.length > this.preMax) this.pre.shift();
+      this.cap = null;
+      this.barge = this.speaking && level > this.bargeThreshold() ? this.barge + 1 : 0;
+      if (this.barge >= 4 && this.speaking) {
+        const got = this.pre.slice(-(this.barge + 9)); this.pre = [];
+        this.cap = { near: true, frames: got, voiced: this.barge, peak, quiet: 0, barged: true };
+        this.barge = 0; this.speaking = false; this.endedAt = 0;
+        out.push({ type: 'barge' });
+      }
+      return out;
+    }
+    this.barge = 0;
+    if (!this.cap) {
+      this.pre.push(frame); if (this.pre.length > this.preMax) this.pre.shift();
+      this.on = level > this.threshold() ? this.on + 1 : 0;
+      if (this.on >= 3) {
+        this.cap = { near: this.nearSpeech(), frames: this.pre.slice(), voiced: this.on, peak, quiet: 0 };
+        this.pre = []; this.on = 0; out.push({ type: 'start' });
+      }
+      return out;
+    }
+    this.cap.frames.push(frame); this.cap.peak = Math.max(this.cap.peak, peak);
+    if (level > this.threshold()) { this.cap.voiced++; this.cap.quiet = 0; } else this.cap.quiet += this.frameSeconds;
+    if (this.cap.quiet >= this.quietEnd || this.cap.frames.length * this.frameSeconds > this.maxSeconds) {
+      const c = this.cap; this.cap = null; this.pre = [];
+      const voiced = c.voiced * this.frameSeconds;
+      if (voiced >= this.minVoiced && c.peak >= this.minPeak) out.push({ type: 'sentence', frames: c.frames, voiced, peak: c.peak, near: c.near });
+      else out.push({ type: 'dropped' });                  // too short / too quiet: not speech
+    }
+    return out;
+  }
+}
+
+// Words in a text, lower case. Used by the echo guard.
+export const words = t => String(t || '').toLowerCase().replace(/[^a-z0-9\u0900-\u097f\s]/g, ' ').split(/\s+/).filter(Boolean);
+
+// Echo guard: does `heard` look like the assistant's own sentence? (right after it spoke, 50 % of the words is enough)
+export function looksLikeAssistant(heard, spoken, strict = false) {
+  const h = words(heard), s = new Set(words(spoken));
+  if (!h.length || !s.size) return false;
+  const share = h.filter(w => s.has(w)).length / h.length;
+  return share >= 0.7 || (strict && h.length >= 3 && share >= 0.5);
+}
+````
+
+### FILE: packages/voice-assistant/src/controller.js
+````
+// VoiceAssistantController - owns the state machine and joins: listener (input), speaker (output) and the host adapter.
+// WHY: the plan (section 4) wants the voice engine independent of the button and of the app. The button only shows
+//      the state and sends clicks; the host app only turns text into an answer.
+// HOW: providers are plain objects you pass in (so tests can use fakes):
+//   listener: { start({onText,onError,onLevel}) -> Promise, stop() }          // one finished sentence at a time
+//   speaker:  { speak(text,{signal}) -> Promise (resolves when playback ENDS), stop(), onStart? }
+//   adapter:  { handleCommand({text,language,isFinal,timestamp}, signal) -> Promise<{text,shouldSpeak?,resumeListening?}> }
+// Every asynchronous job carries a session number; results of an OLD session are ignored (plan section 7).
+import { VoiceStateMachine, LABELS } from './states.js';
+
+export const DEFAULT_CONFIG = {
+  language: 'en-IN', continuousListening: true, showTranscript: true, draggable: true,
+  interruptOnButtonClick: true, autoSpeakResponses: true, maxCommandDurationMs: 30000, silenceTimeoutMs: 1000,
+};
+
+export class VoiceAssistantController {
+  constructor({ listener, speaker, adapter, config = {} }) {
+    this.listener = listener; this.speaker = speaker; this.adapter = adapter;
+    this.config = { ...DEFAULT_CONFIG, ...config };
+    this.session = 0; this.abort = null; this.listeners = new Set();
+    this.snapshot = { state: 'off', transcript: '', audioLevel: 0, error: undefined };
+    this.machine = new VoiceStateMachine({
+      onChange: s => { this.snapshot = { ...this.snapshot, state: s, error: s === 'error' ? this.snapshot.error : undefined }; this.emit(); },
+      onInvalid: (a, b) => this.config.debug && console.warn('[voice] ignored move', a, '->', b),
+    });
+  }
+  get state() { return this.machine.state; }
+  label() { return LABELS[this.state]; }
+  subscribe(fn) { this.listeners.add(fn); fn(this.snapshot); return () => this.listeners.delete(fn); }
+  emit() { this.listeners.forEach(fn => { try { fn(this.snapshot); } catch (e) { /* a bad subscriber must not break the engine */ } }); }
+  setLevel(v) { this.snapshot = { ...this.snapshot, audioLevel: Math.max(0, Math.min(1, v)) }; this.emit(); }
+
+  // Button click: first click starts, a click while speaking interrupts, a click while active turns OFF.
+  async toggle() {
+    if (this.state === 'off' || this.state === 'error') return this.start();
+    if (this.state === 'speaking' && this.config.interruptOnButtonClick && this.config.continuousListening) return this.interrupt();
+    return this.stop();
+  }
+
+  async start() {
+    if (this.state !== 'off' && this.state !== 'error') return;      // never two sessions at once
+    const id = ++this.session;
+    this.machine.go('requesting_permission');
+    try {
+      await this.listener.start({
+        onText: text => this.onText(id, text),
+        onError: err => this.fail(id, err),
+        onLevel: v => { if (id === this.session) this.setLevel(v); },
+      });
+    } catch (err) { return this.fail(id, err); }
+    if (id !== this.session) return;                                 // switched off while the permission box was open
+    this.machine.go('listening');
+  }
+
+  async onText(id, text) {
+    if (id !== this.session || this.state !== 'listening') return;   // old session, or a sentence at the wrong time
+    this.snapshot = { ...this.snapshot, transcript: text }; this.emit();
+    this.machine.go('processing');
+    this.abort = new AbortController();
+    const signal = this.abort.signal;
+    let reply;
+    try { reply = await this.adapter.handleCommand({ text, language: this.config.language, isFinal: true, timestamp: Date.now() }, signal); }
+    catch (err) { if (id === this.session && !signal.aborted) this.fail(id, err); return; }
+    if (id !== this.session || signal.aborted) return;               // interrupted meanwhile: drop the stale answer
+    if (!reply || !reply.text || reply.shouldSpeak === false || !this.config.autoSpeakResponses) return this.afterAnswer(id, reply);
+    if (!this.machine.go('speaking')) return this.afterAnswer(id, reply);
+    try { await this.speaker.speak(reply.text, { language: this.config.language, signal }); } catch (err) { /* stopped: fine */ }
+    if (id === this.session && this.state === 'speaking') this.afterAnswer(id, reply);
+  }
+
+  afterAnswer(id, reply) {
+    if (id !== this.session) return;
+    const again = reply && reply.resumeListening !== undefined ? reply.resumeListening : this.config.continuousListening;
+    this.machine.go(again ? 'listening' : 'off');
+    if (!again) this.cleanup();
+  }
+
+  // Stop Forge talking, keep the microphone on (the user wants to say something).
+  async interrupt() {
+    if (this.state !== 'speaking') return;
+    if (this.abort) this.abort.abort();
+    try { await this.speaker.stop(); } catch (e) { /* already stopped */ }
+    this.machine.go('interrupted');
+    this.machine.go('listening');
+  }
+
+  async stop() {                                                      // turning OFF: cancel everything and free the microphone
+    this.session++;
+    if (this.abort) this.abort.abort();
+    await this.cleanup();
+    this.machine.forceOff();
+  }
+  async cleanup() {
+    try { await this.speaker.stop(); } catch (e) { /* ignore */ }
+    try { await this.listener.stop(); } catch (e) { /* ignore */ }
+    this.snapshot = { ...this.snapshot, audioLevel: 0 }; this.emit();
+  }
+  async fail(id, err) {
+    if (id !== this.session) return;
+    this.snapshot = { ...this.snapshot, error: (err && err.message) || String(err) };
+    this.machine.go('error');
+    this.session++;
+    await this.cleanup();
+  }
+}
+````
+
+### FILE: packages/voice-assistant/src/index.d.ts
+````
+// Types from section 6 of the plan (the package itself is plain JavaScript, so this file is for editors and TypeScript users).
+export type VoiceState = 'off' | 'requesting_permission' | 'listening' | 'processing' | 'speaking' | 'interrupted' | 'error';
+export interface VoiceCommand { text: string; language: string; isFinal: boolean; timestamp: number }
+export interface VoiceResponse { text: string; shouldSpeak?: boolean; resumeListening?: boolean; metadata?: Record<string, unknown> }
+export interface VoiceAssistantAdapter { handleCommand(command: VoiceCommand, signal: AbortSignal): Promise<VoiceResponse> }
+export interface VoiceAssistantConfig { language: string; continuousListening: boolean; showTranscript: boolean; draggable: boolean;
+  interruptOnButtonClick: boolean; autoSpeakResponses: boolean; maxCommandDurationMs: number; silenceTimeoutMs: number }
+export interface VoiceAssistantSnapshot { state: VoiceState; transcript: string; audioLevel: number; error?: string }
+````
+
+### FILE: packages/voice-assistant/src/index.js
+````
+// Public entry of @shortsforge/voice-assistant.
+export { VoiceStateMachine, STATES, TRANSITIONS, LABELS } from './states.js';
+export { VoiceAssistantController, DEFAULT_CONFIG } from './controller.js';
+export { Segmenter, rms, smooth, wavFromFrames, words, looksLikeAssistant } from './audio.js';
+export { PcmListener, BrowserSpeaker } from './providers.js';
+export { createVoiceButton } from './ui.js';
+````
+
+### FILE: packages/voice-assistant/src/providers.js
+````
+// Browser providers. They need a real browser (microphone, Web Audio, speechSynthesis), so tests use fakes instead.
+import { Segmenter, rms, smooth, wavFromFrames, looksLikeAssistant } from './audio.js';
+
+// ONE microphone, opened once, cut into sentences with the Segmenter. Each sentence is sent to `transcribe(wavArrayBuffer)`
+// (for ShortsForge that is POST /api/voice -> Whisper on the PC). Works without internet and in WebView2.
+export class PcmListener {
+  constructor({ transcribe, speakerState = () => ({ speaking: false }), recentAnswers = () => [] }) {
+    this.transcribe = transcribe; this.speakerState = speakerState; this.recentAnswers = recentAnswers;
+    this.stream = null; this.ctx = null; this.node = null; this.seg = null; this.level = 0;
+  }
+  async start({ onText, onError, onLevel }) {
+    if (!navigator.mediaDevices || !window.AudioContext) throw new Error('This browser cannot use the microphone here.');
+    try { this.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    catch (e) { throw new Error(e.name === 'NotFoundError' ? 'No microphone was found.' : 'Microphone blocked. Allow it in the browser and in Windows Privacy settings.'); }
+    this.ctx = new AudioContext(); this.ctx.resume().catch(() => {});
+    const rate = this.ctx.sampleRate, factor = rate % 16000 === 0 ? rate / 16000 : 1, outRate = rate / factor;
+    const src = this.ctx.createMediaStreamSource(this.stream);
+    this.node = this.ctx.createScriptProcessor(2048, 1, 1);
+    const mute = this.ctx.createGain(); mute.gain.value = 0;                 // so you never hear yourself
+    src.connect(this.node); this.node.connect(mute); mute.connect(this.ctx.destination);
+    this.seg = new Segmenter({ frameSeconds: 2048 / rate });
+    this.node.onaudioprocess = ev => {
+      const raw = new Float32Array(ev.inputBuffer.getChannelData(0));
+      let peak = 0; for (const x of raw) peak = Math.max(peak, Math.abs(x));
+      const level = rms(raw); this.level = smooth(this.level, Math.min(1, level * 3.5)); onLevel && onLevel(this.level);
+      this.seg.setSpeaking(!!this.speakerState().speaking);
+      const small = factor > 1 ? raw.filter((_, i) => i % factor === 0) : raw;
+      for (const e of this.seg.push(small, level, peak)) {
+        if (e.type === 'barge' && this.onBarge) this.onBarge();
+        if (e.type !== 'sentence') continue;
+        Promise.resolve(this.transcribe(wavFromFrames(e.frames, outRate))).then(text => {
+          text = String(text || '').trim();
+          if (!text) return;
+          if (e.near && this.recentAnswers().some(a => looksLikeAssistant(text, a, true))) return;   // its own voice
+          onText(text);
+        }).catch(err => onError(err));
+      }
+    };
+  }
+  async stop() {
+    try { if (this.node) { this.node.onaudioprocess = null; this.node.disconnect(); } } catch (e) { /* closed */ }
+    if (this.stream) this.stream.getTracks().forEach(t => t.stop());       // never leave the microphone open (plan section 8)
+    if (this.ctx) await this.ctx.close().catch(() => {});
+    this.stream = this.ctx = this.node = null; this.level = 0;
+  }
+}
+
+// Browser text-to-speech behind the SpeechOutputProvider interface.
+export class BrowserSpeaker {
+  constructor() { this.speaking = false; this.onStart = null; this.onEnd = null; }
+  speak(text, { language = 'en-IN', signal } = {}) {
+    return new Promise(resolve => {
+      if (!window.speechSynthesis) return resolve();
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text); u.lang = language;
+      u.onstart = () => { this.speaking = true; this.onStart && this.onStart(); };
+      u.onend = u.onerror = () => { this.speaking = false; this.onEnd && this.onEnd(); resolve(); };
+      if (signal) signal.addEventListener('abort', () => speechSynthesis.cancel());
+      speechSynthesis.speak(u);
+    });
+  }
+  async stop() { if (window.speechSynthesis) speechSynthesis.cancel(); this.speaking = false; }
+}
+````
+
+### FILE: packages/voice-assistant/src/states.js
+````
+// VoiceStateMachine - the ONE place where the voice state changes.
+// WHY: if the button, the microphone and the speaker each set the state themselves, they fight each other
+//      (this was the cause of the "ugly square" and the stuck "listening" look in older versions).
+// HOW: a table says which state may follow which. Anything else is ignored (and reported to `onInvalid`).
+// TO IMPROVE: add a "paused" state for when the browser tab is hidden.
+
+export const STATES = ['off', 'requesting_permission', 'listening', 'processing', 'speaking', 'interrupted', 'error'];
+
+// The allowed moves, copied from section 7 of the plan.
+export const TRANSITIONS = {
+  off: ['requesting_permission', 'listening'],
+  requesting_permission: ['listening', 'error', 'off'],
+  listening: ['processing', 'off', 'error'],
+  processing: ['speaking', 'listening', 'off', 'error'],
+  speaking: ['listening', 'off', 'interrupted', 'error'],
+  interrupted: ['listening', 'off'],
+  error: ['off', 'requesting_permission'],
+};
+
+// Text for people (also read by screen readers) - colour is never the only signal.
+export const LABELS = {
+  off: 'Voice assistant off',
+  requesting_permission: 'Allow microphone access',
+  listening: 'Listening',
+  processing: 'Understanding command',
+  speaking: 'Assistant is speaking',
+  interrupted: 'Response interrupted',
+  error: 'Microphone or voice error',
+};
+
+export class VoiceStateMachine {
+  constructor({ onChange = () => {}, onInvalid = () => {} } = {}) {
+    this.state = 'off';
+    this.onChange = onChange;
+    this.onInvalid = onInvalid;
+  }
+
+  can(next) { return (TRANSITIONS[this.state] || []).includes(next); }
+
+  // Returns true when the state really changed.
+  go(next) {
+    if (next === this.state) return false;
+    if (!this.can(next)) { this.onInvalid(this.state, next); return false; }
+    const previous = this.state;
+    this.state = next;
+    this.onChange(next, previous);
+    return true;
+  }
+
+  // Turning everything off is always allowed (used by cleanup after errors).
+  forceOff() {
+    if (this.state === 'off') return;
+    const previous = this.state;
+    this.state = 'off';
+    this.onChange('off', previous);
+  }
+}
+````
+
+### FILE: packages/voice-assistant/src/ui.js
+````
+// createVoiceButton - the visible microphone. It only SHOWS the controller state and forwards clicks (plan layer A).
+// The look is in voice-assistant.css and is driven by the data-vstate attribute and the CSS variable --lvl (real mic level).
+import { LABELS } from './states.js';
+
+const MIC = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11z"/></svg>';
+
+export function createVoiceButton(controller, { position = 'bottom-right', size = 'medium', showStatus = true, draggable = true, parent = document.body } = {}) {
+  const root = document.createElement('div');
+  root.className = 'va-root'; root.dataset.pos = position; root.dataset.size = size;
+  root.innerHTML = '<button type="button" class="va-btn" data-vstate="off" aria-pressed="false">' + MIC +
+    '<span class="va-rings" aria-hidden="true"></span><span class="va-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></button>' +
+    '<div class="va-status" role="status" aria-live="polite"></div>';
+  const btn = root.querySelector('.va-btn'), status = root.querySelector('.va-status');
+  const paint = snap => {
+    btn.dataset.vstate = snap.state;
+    btn.setAttribute('aria-label', LABELS[snap.state]); btn.setAttribute('aria-pressed', String(snap.state !== 'off'));
+    btn.style.setProperty('--lvl', snap.audioLevel.toFixed(2));            // the real microphone level drives rings and bars
+    if (showStatus) status.textContent = snap.error ? LABELS.error + ': ' + snap.error : (snap.state === 'listening' && snap.transcript ? snap.transcript : LABELS[snap.state]);
+  };
+  const off = controller.subscribe(paint);
+  let dragged = false;
+  btn.addEventListener('click', () => { if (dragged) { dragged = false; return; } controller.toggle(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') controller.interrupt(); });
+  if (draggable) {                                                             // drag with the pointer, stay inside the screen
+    let sx = 0, sy = 0, ox = 0, oy = 0, down = false;
+    btn.addEventListener('pointerdown', e => { down = true; sx = e.clientX; sy = e.clientY; const r = root.getBoundingClientRect(); ox = r.left; oy = r.top; btn.setPointerCapture(e.pointerId); });
+    btn.addEventListener('pointermove', e => {
+      if (!down) return;
+      if (Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) > 6) dragged = true;
+      if (!dragged) return;
+      const x = Math.min(innerWidth - 48, Math.max(0, ox + e.clientX - sx)), y = Math.min(innerHeight - 48, Math.max(0, oy + e.clientY - sy));
+      root.style.left = x + 'px'; root.style.top = y + 'px'; root.style.right = root.style.bottom = 'auto';
+    });
+    btn.addEventListener('pointerup', () => { down = false; setTimeout(() => { dragged = false; }, 0); });
+  }
+  parent.appendChild(root);
+  return { root, button: btn, destroy() { off(); root.remove(); } };
+}
+````
+
+### FILE: packages/voice-assistant/src/voice-assistant.css
+````
+/* Voice assistant button look (plan section 3). Only transform + opacity are animated (cheap). Hit area 44x44 or more.
+   States: off grey, listening green rings + live bars, processing purple spinner, speaking blue bars, interrupted amber, error red. */
+.va-root { position: fixed; z-index: 2147483000; display: flex; flex-direction: column; align-items: center; gap: 6px; font: 13px system-ui, sans-serif; }
+.va-root[data-pos="bottom-right"] { right: 20px; bottom: 20px; } .va-root[data-pos="bottom-left"] { left: 20px; bottom: 20px; }
+.va-root[data-pos="top-right"] { right: 20px; top: 20px; }       .va-root[data-pos="top-left"] { left: 20px; top: 20px; }
+.va-btn { --c: #8b93a7; --lvl: 0; position: relative; width: 52px; height: 52px; min-width: 44px; min-height: 44px; border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--c) 55%, transparent); background: #171a22; color: var(--c); cursor: pointer; display: grid; place-items: center;
+  transition: color .2s, border-color .2s, transform .15s; touch-action: none; }
+.va-root[data-size="small"] .va-btn { width: 44px; height: 44px; } .va-root[data-size="large"] .va-btn { width: 64px; height: 64px; }
+.va-btn:hover { transform: scale(1.05); } .va-btn:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.va-rings, .va-bars { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .2s; }
+.va-rings::before, .va-rings::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--c);
+  transform: scale(calc(1 + var(--lvl) * .5)); opacity: .5; }
+.va-bars { display: flex; align-items: center; justify-content: center; gap: 3px; }
+.va-bars i { width: 3px; height: 8px; border-radius: 2px; background: var(--c); transform: scaleY(calc(.6 + var(--lvl) * 2.2)); transition: transform .08s; }
+.va-bars i:nth-child(2n) { transform: scaleY(calc(.4 + var(--lvl) * 3)); }
+.va-btn[data-vstate="listening"] { --c: #34d399; } .va-btn[data-vstate="processing"] { --c: #8b7cf6; }
+.va-btn[data-vstate="speaking"] { --c: #38bdf8; }  .va-btn[data-vstate="interrupted"] { --c: #f5b84a; }
+.va-btn[data-vstate="error"] { --c: #f87171; }      .va-btn[data-vstate="requesting_permission"] { --c: #cbd0dc; }
+.va-btn[data-vstate="listening"] .va-rings, .va-btn[data-vstate="speaking"] .va-rings { opacity: 1; }
+.va-btn[data-vstate="listening"] .va-bars, .va-btn[data-vstate="speaking"] .va-bars { opacity: 1; }
+.va-btn[data-vstate="listening"] svg, .va-btn[data-vstate="speaking"] svg { opacity: .0; }
+.va-btn[data-vstate="processing"]::after, .va-btn[data-vstate="requesting_permission"]::after { content: ""; position: absolute; inset: -4px; border-radius: 50%;
+  border: 3px solid transparent; border-top-color: var(--c); animation: va-spin 0.9s linear infinite; }
+.va-status { color: #aab1c3; background: #11141bcc; padding: 3px 9px; border-radius: 10px; max-width: 240px; text-align: center; }
+@keyframes va-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .va-btn, .va-bars i { transition: none; } .va-btn::after { animation: none; } }
+````
+
+### FILE: packages/voice-assistant/tests/voice.test.js
+````
+// Tests for the reusable voice package. Run: node --test packages/voice-assistant/tests/
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { VoiceStateMachine, Segmenter, VoiceAssistantController, rms, wavFromFrames, looksLikeAssistant } from '../src/index.js';
+
+test('state machine allows the plan moves and refuses others', () => {
+  const bad = [];
+  const m = new VoiceStateMachine({ onInvalid: (a, b) => bad.push(a + '>' + b) });
+  assert.equal(m.go('listening'), true);
+  assert.equal(m.go('speaking'), false);              // listening -> speaking is not allowed
+  assert.equal(m.go('processing'), true);
+  assert.equal(m.go('speaking'), true);
+  assert.equal(m.go('interrupted'), true);
+  assert.equal(m.go('listening'), true);
+  assert.deepEqual(bad, ['listening>speaking']);
+  m.forceOff(); assert.equal(m.state, 'off');
+});
+
+test('rms and wav header', () => {
+  assert.equal(rms([]), 0);
+  assert.ok(Math.abs(rms([0.5, -0.5, 0.5, -0.5]) - 0.5) < 1e-9);
+  const wav = wavFromFrames([new Float32Array(1600)], 16000), v = new DataView(wav);
+  assert.equal(String.fromCharCode(v.getUint8(0), v.getUint8(1), v.getUint8(2), v.getUint8(3)), 'RIFF');
+  assert.equal(v.getUint32(24, true), 16000); assert.equal(wav.byteLength, 44 + 3200);
+});
+
+const feed = (seg, level, n, extra = {}) => { const out = []; for (let i = 0; i < n; i++) out.push(...seg.push(new Float32Array(4), level, level, extra)); return out; };
+
+test('segmenter: a spoken sentence is cut out with pre-roll; silence and clicks are dropped', () => {
+  const seg = new Segmenter({ frameSeconds: 0.04 });
+  assert.equal(feed(seg, 0.002, 50).length, 0);                       // silence: nothing
+  const ev = [...feed(seg, 0.2, 20), ...feed(seg, 0.001, 30)];         // 0.8 s of voice then quiet
+  const s = ev.find(e => e.type === 'sentence');
+  assert.ok(s, 'sentence expected');
+  assert.ok(s.frames.length >= 20 + 5, 'pre-roll kept');
+  const click = [...feed(seg, 0.2, 3), ...feed(seg, 0.001, 30)];       // 0.12 s click
+  assert.ok(click.find(e => e.type === 'dropped'));
+  assert.ok(!click.find(e => e.type === 'sentence'));
+});
+
+test('segmenter: half-duplex ignores the room while speaking; a loud voice interrupts', () => {
+  let t = 0; const seg = new Segmenter({ frameSeconds: 0.04, now: () => t });
+  seg.setSpeaking(true);
+  assert.equal(feed(seg, 0.03, 40).length, 0);                         // quiet echo: ignored
+  const ev = feed(seg, 0.3, 6);                                         // loud: barge-in
+  assert.ok(ev.find(e => e.type === 'barge'));
+  const rest = [...feed(seg, 0.3, 15), ...feed(seg, 0.001, 30)];
+  assert.ok(rest.find(e => e.type === 'sentence'), 'the interrupting words are captured');
+});
+
+test('segmenter: waits after the assistant stops (cooldown)', () => {
+  let t = 1000; const seg = new Segmenter({ frameSeconds: 0.04, now: () => t });
+  seg.setSpeaking(true); t = 2000; seg.setSpeaking(false);
+  assert.equal(seg.cooling(), true);
+  assert.equal(feed(seg, 0.2, 10).length, 0);                           // tail of the assistant voice: ignored
+  t = 3000; assert.equal(seg.cooling(), false);
+});
+
+test('echo guard', () => {
+  assert.equal(looksLikeAssistant('opened the editor tab', 'Opened the editor tab.'), true);
+  assert.equal(looksLikeAssistant('zoom in', 'Opened the editor tab.'), false);
+  assert.equal(looksLikeAssistant('go to the editor', 'Switched to the editor tab', true), true);
+});
+
+// ---- controller with fake providers ----
+const fakes = () => {
+  const log = []; let sendText = null;
+  const listener = { async start(h) { sendText = h.onText; log.push('listen'); }, async stop() { log.push('unlisten'); } };
+  const speaker = { async speak(t) { log.push('say:' + t); }, async stop() { log.push('hush'); } };
+  const adapter = { async handleCommand(c) { log.push('cmd:' + c.text); return { text: 'ok ' + c.text }; } };
+  return { log, listener, speaker, adapter, say: t => sendText(t) };
+};
+
+test('controller: listen -> process -> speak -> listen again (continuous)', async () => {
+  const f = fakes(); const c = new VoiceAssistantController({ listener: f.listener, speaker: f.speaker, adapter: f.adapter });
+  await c.start(); assert.equal(c.state, 'listening');
+  await f.say('zoom in'); await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(f.log, ['listen', 'cmd:zoom in', 'say:ok zoom in']);
+  assert.equal(c.state, 'listening');
+  await f.say('open settings'); await new Promise(r => setTimeout(r, 10));
+  assert.ok(f.log.includes('cmd:open settings'));                       // the 2nd command works too
+  await c.stop(); assert.equal(c.state, 'off'); assert.ok(f.log.includes('unlisten'));
+});
+
+test('controller: single-response mode returns to off; stale answers are ignored after stop', async () => {
+  const f = fakes(); let release;
+  f.adapter.handleCommand = () => new Promise(r => { release = () => r({ text: 'late' }); });
+  const c = new VoiceAssistantController({ listener: f.listener, speaker: f.speaker, adapter: f.adapter, config: { continuousListening: false } });
+  await c.start(); f.say('hello'); await new Promise(r => setTimeout(r, 5));
+  assert.equal(c.state, 'processing');
+  await c.stop(); release(); await new Promise(r => setTimeout(r, 10));
+  assert.equal(c.state, 'off'); assert.ok(!f.log.some(x => x.startsWith('say:')));
+});
+
+test('controller: permission error ends in the error state and cleans up', async () => {
+  const f = fakes(); f.listener.start = async () => { throw new Error('blocked'); };
+  const c = new VoiceAssistantController({ listener: f.listener, speaker: f.speaker, adapter: f.adapter });
+  await c.start(); assert.equal(c.state, 'error'); assert.equal(c.snapshot.error, 'blocked');
+  await c.toggle(); assert.ok(['requesting_permission', 'error'].includes(c.state));   // retry only after a user click
+});
+
+test('controller: interrupt while speaking stops speech and listens', async () => {
+  const f = fakes(); let finish;
+  f.speaker.speak = t => new Promise(r => { f.log.push('say:' + t); finish = r; });
+  const c = new VoiceAssistantController({ listener: f.listener, speaker: f.speaker, adapter: f.adapter });
+  await c.start(); f.say('hi'); await new Promise(r => setTimeout(r, 10));
+  assert.equal(c.state, 'speaking');
+  await c.toggle();                                                      // click while speaking
+  assert.equal(c.state, 'listening'); assert.ok(f.log.includes('hush'));
+  finish();
+});
+````
+
 ### FILE: packaging/PORTABLE-README.txt
 ````
 ShortsForge - portable folder
@@ -3812,7 +4470,7 @@ HOW TO IMPROVE:
 """
 
 # A version number so you always know which build you are running.
-__version__ = "0.38.0"
+__version__ = "0.39.0"
 ````
 
 ### FILE: shortsforge/__main__.py
@@ -9691,9 +10349,17 @@ def split_commands(text: str):
     return None
 
 
+# v0.39: sentences that Forge itself says ("I have opened the clips tab", "The rest is on screen"). If the microphone
+# hears them back from the speakers they must never run as commands.
+_ANSWER_LIKE = re.compile(r"^(?:i have |i ve |i just |i did |i opened |i switched |i found |i could not |i did not |here is |here are |"
+                          r"the rest is on screen|done i |sorry that did not work)")
+
+
 def parse_many(text: str):
     """Return a list of intents (one or more), or None when nothing is understood.
     Unknown pieces of a longer sentence become {"intent": "unknown", "text": piece}."""
+    if _ANSWER_LIKE.match(" ".join(str(text or "").lower().split())):
+        return None                                    # v0.39: that is Forge's own answer heard back, not a command
     # v0.35: "make a routine called x: a then b" is ONE message. Never split it.
     routine = skills.request(text)
     if routine:
@@ -16430,20 +17096,23 @@ def disk(out_dir) -> str:
      HOW: the preview + Properties row is at least 400 px high (the workspace scrolls if the window is small), the
           Properties tabs are ONE scrollable row, the add buttons show their words, and the new-track bar is always shown.
      HOW TO IMPROVE: let the person drag the line between the preview row and the timeline (--top-h already does it). */
-  #view-editor .emain { flex: 0 0 max(var(--top-h, 46%), 400px); }
+  /* v0.39 SPLIT FIX. ROOT CAUSE of "I cannot resize the top and bottom parts any more": the two rules below used to force the
+     preview row to at least 400 px (or a fixed clamp() on laptops) and the timeline to at least 230 px. They beat the height
+     that layout.js sets from the divider (--top-h / --tl-h), so dragging the divider changed a number nobody listened to.
+     NOW: the preview row follows --top-h (layout.js keeps it at least 220 px so the Properties box stays usable), the timeline
+     follows --tl-h, and the workspace scrolls when the window is small. TO IMPROVE: remember a split per window size. */
+  #view-editor .emain { flex: 0 0 var(--top-h, 46%); min-height: 220px; }
   /* A laptop screen (under 900 px high): the timeline must be in view without scrolling. The preview row gets a middle
      size (the Properties box scrolls inside itself) and the Library strip moves UNDER the timeline (still one scroll away). */
   @media (min-width: 861px) and (max-height: 900px) {
-    #view-editor .emain { flex: 0 0 clamp(250px, 34vh, 330px); min-height: 250px; }
     #view-editor > #eLib { order: 9; }
-    #view-editor .tlwrap { min-height: 200px; }
   }
   #view-editor .ebar .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   #view-editor .ebar .tools button.tool { display: inline-flex; align-items: center; gap: 6px; width: auto; min-width: 0; padding: 0 11px; white-space: nowrap; }
   #view-editor .ebar .tools button.tool svg.i { width: 16px; height: 16px; flex: none; }
   #view-editor .eside > #eTabs { display: flex; flex-wrap: nowrap; gap: 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; padding: 4px 0 2px; }
   #view-editor .eside > #eTabs button { flex: none; white-space: nowrap; font-size: 12px; padding: 4px 9px; height: 28px; min-height: 28px; }
-  #view-editor .tlwrap { min-height: 230px; margin-bottom: 14px; }
+  #view-editor .tlwrap { min-height: 90px; margin-bottom: 14px; }     /* v0.39: was 230 px, which stopped the divider from making the timeline smaller */
   /* the floating Forge bar sits over the bottom of the window: leave room so the new-track bar can scroll above it */
   body.hasdock #view-editor:not([hidden]) { padding-bottom: 120px; }
   #view-editor .tlwrap .newzone { display: flex !important; cursor: pointer; }
@@ -18987,13 +19656,14 @@ document.addEventListener('play', e => {
   if (!view || !emain || !left || !side || !wrap) return;            // an older page: do nothing
 
   const KEY = 'sf.layout';
-  const MIN_TOP = 190, PREFER_TOP = 270, MIN_TL = 90, MIN_SIDE = 220, SIDE_FRACTION = 0.25, TOP_FRACTION = 0.5, KEY_STEP = 16;
+  const MIN_TOP = 220, PREFER_TOP = 270, MIN_TL = 90, MIN_SIDE = 220, SIDE_FRACTION = 0.25, TOP_FRACTION = 0.5, KEY_STEP = 16;
   const wide = () => matchMedia('(min-width: 861px)').matches;       // phones keep the stacked page
 
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { saved = {}; }
   const store = () => { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) { /* storage may be blocked */ } };
   let tlManual = Number.isFinite(saved.tl) ? saved.tl : null;        // timeline height chosen by hand (px), or null = automatic
+  let topManual = Number.isFinite(saved.top) ? saved.top : null;      // v0.39: preview-row height chosen by hand (px), or null = automatic
   let sideW = Number.isFinite(saved.side) ? saved.side : null;       // right panel width chosen by hand (px), or null = default
 
   // ---- build the two dividers ------------------------------------------------------------------
@@ -19050,8 +19720,9 @@ document.addEventListener('play', e => {
   let lastTracks = -1;
   function fit() {
     if (!wide() || view.hidden) { view.style.removeProperty('--top-h'); wrap.classList.remove('fixed'); return; }
-    const free = freeSpace();
-    if (free <= 0) return;
+    // v0.39: on a small window `free` can be 0 or less. It used to stop here, so the dividers did nothing. Now we keep
+    // the smallest sizes and the workspace scrolls instead.
+    const free = Math.max(freeSpace(), MIN_TOP + MIN_TL);
     const need = trackNeed();
     const trackCount = document.querySelectorAll('#eHeads .thead').length;
     lastTracks = trackCount;
@@ -19062,7 +19733,8 @@ document.addEventListener('play', e => {
     const baseTl = Math.max(MIN_TL, Math.min(free * 0.38, free - PREFER_TOP));          // the timeline's share when it has few tracks
     const wanted = tlManual !== null ? tlManual : baseTl;                              // a hand-set height is a floor, not a cap
     const tl = Math.max(MIN_TL, wanted, need);                                         // never smaller than the tracks need
-    const top = Math.max(MIN_TOP, free - Math.min(maxTl, Math.max(MIN_TL, wanted)));   // preview row ignores the track count
+    const auto = Math.max(MIN_TOP, free - Math.min(maxTl, Math.max(MIN_TL, wanted)));   // preview row ignores the track count
+    const top = topManual !== null ? Math.max(MIN_TOP, topManual) : auto;              // v0.39: a hand-set top height always wins
     view.style.setProperty('--top-h', px(top));
     view.style.setProperty('--tl-h', px(tl));
     wrap.classList.add('fixed');
@@ -19095,13 +19767,15 @@ document.addEventListener('play', e => {
       onMove(0);
     });
   }
-  let sideStart = 0, tlStart = 0;
+  let sideStart = 0, tlStart = 0, topStart = 0;
   const currentSide = () => parseFloat(getComputedStyle(view).getPropertyValue('--side-w')) || side.offsetWidth;
+  const currentTop = () => parseFloat(getComputedStyle(view).getPropertyValue('--top-h')) || emain.offsetHeight;
   const currentTl = () => parseFloat(getComputedStyle(view).getPropertyValue('--tl-h')) || wrap.offsetHeight;
   splitH.addEventListener('pointerdown', () => { sideStart = currentSide(); });
-  splitV.addEventListener('pointerdown', () => { tlStart = currentTl(); });
+  splitV.addEventListener('pointerdown', () => { tlStart = currentTl(); topStart = currentTop(); });
   drag(splitH, 'h', dx => { sideW = sideStart - dx; fit(); }, () => { saved.side = sideW; store(); });      // moving right makes the panel narrower
-  drag(splitV, 'v', dy => { tlManual = tlStart - dy; fit(); }, () => { saved.tl = tlManual; store(); });    // moving down makes the timeline smaller
+  // v0.39: dragging the line moves BOTH rows: down = preview row taller (and the timeline shorter, as far as its tracks allow).
+drag(splitV, 'v', dy => { topManual = Math.max(MIN_TOP, topStart + dy); tlManual = Math.max(MIN_TL, tlStart - dy); fit(); }, () => { saved.top = topManual; saved.tl = tlManual; store(); });
 
   function key(e, which) {                                           // keyboard: arrows, Home (smallest), End (largest)
     if (locked()) return;
@@ -19111,16 +19785,16 @@ document.addEventListener('play', e => {
     e.preventDefault();
     const now = h ? currentSide() : currentTl();
     const next = e.key === more ? now + KEY_STEP : e.key === less ? now - KEY_STEP : e.key === 'Home' ? 0 : 99999;
-    if (h) { sideW = next; saved.side = sideW; } else { tlManual = next; saved.tl = tlManual; }
+    if (h) { sideW = next; saved.side = sideW; } else { const d = next - now; topManual = Math.max(MIN_TOP, currentTop() - d); tlManual = Math.max(MIN_TL, next); saved.top = topManual; saved.tl = tlManual; }
     store(); fit();
   }
   splitH.addEventListener('keydown', e => key(e, 'h'));
   splitV.addEventListener('keydown', e => key(e, 'v'));
   splitH.addEventListener('dblclick', () => { sideW = null; delete saved.side; store(); fit(); });
-  splitV.addEventListener('dblclick', () => { tlManual = null; delete saved.tl; store(); fit(); });
+  splitV.addEventListener('dblclick', () => { tlManual = null; topManual = null; delete saved.tl; delete saved.top; store(); fit(); });
 
   // The "Reset layout" button of the old panel system also resets the dividers.
-  const reset = $('#ePanelReset'); reset && reset.addEventListener('click', () => { sideW = null; tlManual = null; saved = {}; store(); fit(); });
+  const reset = $('#ePanelReset'); reset && reset.addEventListener('click', () => { sideW = null; tlManual = null; topManual = null; saved = {}; store(); fit(); });
 
   // ---- keep it fitted -----------------------------------------------------------------------------------------
   let queued = 0;
@@ -19539,9 +20213,13 @@ Please write on <a href="https://github.com/DHARMAdr/Video-Ai/issues">the projec
   const STOP = /^(?:(?:hey |ok |okay )?(?:forge |jarvis |ultron )?)(?:stop|stop it|stop talking|stop speaking|stop reading|be quiet|quiet|shut up|hush|enough|thats enough|that s enough)(?: please| forge| now)?$/;
   const isStop = t => STOP.test(words(t).join(' '));
   // Echo: most of what was heard is in what Forge is saying right now, so it is the speakers, not you.
-  const isEcho = (heard, spoken) => {
+  // v0.39: `strict` = the check made right after Forge spoke. The speakers + room make the words come out a little wrong,
+  // so a lower share (50 %, at least 3 words) already counts as "this is Forge, not you".
+  const isEcho = (heard, spoken, strict) => {
     const h = words(heard), s = new Set(words(spoken));
-    return h.length > 0 && s.size > 0 && h.filter(w => s.has(w)).length / h.length >= 0.7;
+    if (!h.length || !s.size) return false;
+    const share = h.filter(w => s.has(w)).length / h.length;
+    return share >= 0.7 || (!!strict && h.length >= 3 && share >= 0.5);
   };
   // Read only the main point: the first line or two sentences. Lists and long details stay on screen.
   const shortSpoken = reply => {
@@ -19799,7 +20477,7 @@ Please write on <a href="https://github.com/DHARMAdr/Video-Ai/issues">the projec
   // language you speak (Settings > Voice language). Locked on purpose: guessing the language caused the gibberish.
   const lang = () => store('sf-vlang') || 'en-IN';
   const langCode = () => (lang() === 'auto' ? '' : lang());
-  let recorder = null, stream = null, audio = null, timer = 0;
+  let stream = null;                                       // the open microphone (see LISTENER below)
   // v0.32 HANDS-FREE: one click turns the mic ON and it STAYS on (every tab) until you click it OFF.
   // WHY: it used to switch off after each command. HOW: `hands` remembers you want it on; after each sentence is
   //      sent (and after Forge has finished speaking) listening starts again by itself.
@@ -19809,8 +20487,8 @@ Please write on <a href="https://github.com/DHARMAdr/Video-Ai/issues">the projec
   const listenAgain = () => {                              // wait while Forge talks, then listen again
     clearTimeout(again);
     again = setTimeout(() => {
-      if (!hands || live || recorder) return;
-      start();                                              // v0.33: listen even while Forge talks
+      if (!hands || live || L.on) return;
+      start();
     }, 500);
   };
   mics.forEach(m => { m.hidden = false; });
@@ -19850,11 +20528,11 @@ Please write on <a href="https://github.com/DHARMAdr/Video-Ai/issues">the projec
       let interim = '';
       for (let i = e.resultIndex; i < e.results.length; i++) { const r = e.results[i]; if (r.isFinal) finalText += r[0].transcript; else interim += r[0].transcript; }
       const heard = finalText + interim;
-      if (talking()) {                                        // v0.33: you spoke over Forge
-        if (SFSpeech.isEcho(heard, spoken)) { finalText = ''; return; }   // it only heard itself
-        if (heard.trim().length >= 3 || SFSpeech.isStop(heard)) hush();      // v0.38: even one word interrupts Forge
+      if (talking() || cooling()) {                           // Forge is talking: only YOU (not its echo) may interrupt
+        if (looksLikeForge(heard)) { finalText = ''; return; }            // it only heard itself
+        if (talking() && (heard.trim().length >= 3 || SFSpeech.isStop(heard))) hush();
         else return;
-      }
+      } else if (looksLikeForge(heard)) { finalText = ''; return; }       // v0.39: the tail of Forge's sentence, heard late
       input.value = base + heard; input.dispatchEvent(new Event('input'));
     };
     live.onerror = e => {
@@ -19872,17 +20550,70 @@ Please write on <a href="https://github.com/DHARMAdr/Video-Ai/issues">the projec
     return true;
   }
 
-  // v0.33: what Forge is saying now (to ignore its own voice) and a way to make it quiet.
-  let spoken = '';
-  const talking = () => !!(window.speechSynthesis && speechSynthesis.speaking);
-  const hush = () => { if (window.speechSynthesis) speechSynthesis.cancel(); if (vstate === 'speaking') setVState(hands ? 'listening' : 'off'); };
+  // =====================================================================================================
+  // v0.39 LISTENER (the recorder path - what the Windows app really uses).
+  // WHY (3 bugs you reported):
+  //   1. Forge heard its OWN voice from the speakers and answered itself.
+  //   2. After the first command, later ones came out as nonsense or random commands.
+  //   3. Words at the start of a sentence were lost because the microphone was switched off and on again each time.
+  // ROOT CAUSES:
+  //   1. The mic kept recording while Forge spoke, and the answer text was only compared while the voice was still playing.
+  //   2. Silence and speaker echo were sent to Whisper, which then invents words (it even repeated my own hint text,
+  //      which held command words). Those invented words were run as commands.
+  //   3. Every sentence opened a new microphone and a new webm recorder.
+  // FIX:
+  //   - The microphone is opened ONCE and stays open while the mic button is ON. We cut it into sentences ourselves
+  //     (a small "voice detector" on the loudness), keeping 0.5 s from BEFORE the sentence so the first word is kept.
+  //   - Only real speech is sent: too short, too quiet or silent pieces are thrown away here (and again on the PC side).
+  //   - HALF-DUPLEX: while Forge speaks the listener ignores the room, except a clearly louder, longer voice (you) which
+  //     interrupts Forge. After Forge stops it waits 0.8 s so the end of its voice is not heard as a command.
+  //   - Whatever is heard is compared with the last answers of Forge; if it looks like them it is dropped (echo guard).
+  // HOW TO IMPROVE: a real echo canceller (the browser one is on already), a wake word, a "noise" slider in Settings.
+  // =====================================================================================================
+  let spoken = '';                                          // what Forge is saying now (short form)
+  let recent = [];                                          // the last few full answers (to recognise echoes of them)
+  let ttsOn = false, ttsEnded = 0;                          // is Forge speaking, and when did it stop (ms)
+  const talking = () => ttsOn || !!(window.speechSynthesis && speechSynthesis.speaking);
+  const cooling = () => Date.now() - ttsEnded < 800;        // the tail of Forge's voice is still in the room
+  const nearTts = () => talking() || Date.now() - ttsEnded < 2500;   // just after Forge spoke: echo is likely
+  // Only compare while the echo is likely. Later on, a command that shares words with Forge's last answer is YOU repeating yourself.
+  const looksLikeForge = (text, near = nearTts()) => near && [spoken, ...recent].some(r => r && SFSpeech.isEcho(text, r, true));
+  const hush = () => { if (window.speechSynthesis) speechSynthesis.cancel(); ttsOn = false; ttsEnded = Date.now(); if (vstate === 'speaking') setVState(hands ? 'listening' : 'off'); };
   document.addEventListener('keydown', e => { if (e.key === 'Escape') hush(); });
 
-  function stop() { if (live) { live.stop(); return; } if (recorder && recorder.state !== 'inactive') recorder.stop(); }
+  const L = { ctx: null, node: null, src: null, sink: null, on: false };   // the open microphone
+  const wavOf = (frames, rate) => {                         // many small Float32 pieces -> one 16 bit WAV file
+    let n = 0; frames.forEach(f => { n += f.length; });
+    const pcm = new Int16Array(n); let o = 0;
+    frames.forEach(f => { for (let i = 0; i < f.length; i++) { const x = Math.max(-1, Math.min(1, f[i])); pcm[o++] = x < 0 ? x * 32768 : x * 32767; } });
+    const buf = new ArrayBuffer(44 + pcm.length * 2), v = new DataView(buf);
+    const str = (at, t) => { for (let i = 0; i < t.length; i++) v.setUint8(at + i, t.charCodeAt(i)); };
+    str(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVE'); str(12, 'fmt '); v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
+    v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, pcm.length * 2, true);
+    new Int16Array(buf, 44).set(pcm);
+    return new Blob([buf], { type: 'audio/wav' });
+  };
+  const shrink = (frame, factor) => {                       // 48 kHz -> 16 kHz by averaging (smaller upload, same words)
+    if (factor <= 1) return frame;
+    const out = new Float32Array(Math.floor(frame.length / factor));
+    for (let i = 0; i < out.length; i++) { let sum = 0; for (let k = 0; k < factor; k++) sum += frame[i * factor + k]; out[i] = sum / factor; }
+    return out;
+  };
+
+  function closeMic() {
+    L.on = false;
+    try { if (L.node) { L.node.onaudioprocess = null; L.node.disconnect(); } if (L.src) L.src.disconnect(); if (L.sink) L.sink.disconnect(); } catch (e) { /* already closed */ }
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    if (L.ctx) L.ctx.close().catch(() => {});
+    stream = null; L.ctx = L.node = L.src = L.sink = null; setLevel(0);
+  }
+  function stop() { if (live) { live.stop(); return; } closeMic(); }
 
   async function start() {
-    if (!window.__sfLiveFailed && startLive()) return;     // live typing first; recorder is the fallback
-    if (!navigator.mediaDevices || !window.MediaRecorder) {
+    if (!window.__sfLiveFailed && startLive()) return;     // live typing first; the listener below is the fallback
+    if (L.on) return;
+    if (!navigator.mediaDevices || !window.AudioContext) {
       say('This browser does not allow the microphone here (phones need a secure address). Use the microphone key on your phone keyboard instead.');
       return;
     }
@@ -19891,70 +20622,103 @@ Please write on <a href="https://github.com/DHARMAdr/Video-Ai/issues">the projec
       say(e.name === 'NotFoundError' ? 'No microphone was found.' : 'Microphone blocked. Press Allow when asked, and check Windows Settings > Privacy > Microphone.');
       setVState('error', 6000); hands = false; showOn(); return;
     }
-    const chunks = [];
-    // v0.38 LIVE TYPING OFFLINE: while you talk, the sound so far is sent every ~1.4 s for a quick pass and the words
-    // appear in the box at once (then the careful final pass replaces them). Only one request at a time.
-    const box = target(), baseText = box.value ? box.value.replace(/\s+$/, '') + ' ' : '';
-    let partialTimer = 0, busy = false, seen = 0, active = true;
-    recorder = new MediaRecorder(stream, MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? { mimeType: 'audio/webm;codecs=opus' } : undefined);
-    recorder.ondataavailable = e => chunks.push(e.data);
-    recorder.onstop = async () => {
-      active = false; clearInterval(partialTimer); clearInterval(timer); setLevel(0); stream.getTracks().forEach(t => t.stop()); if (audio) audio.close();
-      micText(hands ? '■' : '🎤'); recorder = null;
+    L.on = true; L.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    L.ctx.resume().catch(() => {});
+    const rate = L.ctx.sampleRate, factor = rate % 16000 === 0 ? rate / 16000 : 1, outRate = rate / factor;
+    L.src = L.ctx.createMediaStreamSource(stream);
+    L.node = L.ctx.createScriptProcessor(2048, 1, 1);       // called about every 40 ms with a piece of sound
+    L.sink = L.ctx.createGain(); L.sink.gain.value = 0;     // the node must be connected to run; gain 0 = you never hear yourself
+    L.src.connect(L.node); L.node.connect(L.sink); L.sink.connect(L.ctx.destination);
+
+    // ---- sentence cutting state ----
+    const FRAME = 2048 / rate;                              // seconds per piece
+    const PRE = Math.ceil(0.5 / FRAME);                     // pieces kept from before the voice began
+    const box = () => target();
+    let pre = [], cap = null, floor = 0.01, onCount = 0, bargeCount = 0, busy = false, lastPartial = 0;
+    const endQuiet = () => (hands ? 1.0 : 1.4);
+    const threshold = () => Math.max(0.015, floor * 3.5);   // "voice" = clearly above the room noise
+    const bargeThreshold = () => Math.max(0.05, floor * 8); // while Forge talks only a LOUD close voice counts
+    setVState('listening');
+    say(hands ? 'Mic is ON: just talk. Click it again to turn it off.' : 'Listening... speak now.');
+
+    const finish = async (c) => {                           // the sentence ended: send the sound, show and run the words
+      const seconds = c.frames.length * FRAME, voiced = c.voiced * FRAME;
+      if (voiced < 0.35 || c.peak < 0.03) { box().value = c.base.trimEnd(); box().dispatchEvent(new Event('input')); if (!hands) closeMic(), micText('🎤'), say(''); return; }   // too short or too quiet: not speech
+      if (vstate !== 'error') setVState('processing');
       say('Writing down what you said...');
       try {
-        clearInterval(partialTimer); const res = await fetch('/api/voice?lang=' + encodeURIComponent(langCode() || 'auto'), { method: 'POST', headers: { 'X-Token': SF.token }, body: new Blob(chunks) });
+        const res = await fetch('/api/voice?lang=' + encodeURIComponent(langCode() || 'auto'), { method: 'POST', headers: { 'X-Token': SF.token }, body: wavOf(c.frames, outRate) });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || res.statusText);
-        if (!data.text) { say(hands ? 'Mic is ON.' : 'I did not catch any words. Try again, a bit closer to the microphone.'); if (hands) listenAgain(); return; }
-        if (talking() && SFSpeech.isEcho(data.text, spoken)) { if (hands) listenAgain(); return; }
-        hush();
-        say('');
-        const input = target();
-        input.value = baseText + data.text;                      // replaces the live (quick) text with the careful result
-        input.dispatchEvent(new Event('input'));
-        if (hands || $("#vSend").checked) { const text = input.value; setTimeout(() => { if (input.value === text) { input.value = ''; SF.send(text); } }, hands ? 200 : 900); } else input.focus();
-        if (hands) listenAgain();   // the words stay visible in the box for a moment, then run
-      } catch (e) { say(e.message); if (hands) listenAgain(); }
-    };
-    recorder.start(400);                                   // a piece every 0.4 s so we can send "the sound so far"
-    micText('■');
-    partialTimer = setInterval(async () => {
-      if (busy || !active || chunks.length === seen || chunks.length < 3 || !recorder || recorder.state !== 'recording') return;
-      busy = true; seen = chunks.length;
-      try {
-        const res = await fetch('/api/voice?partial=1&lang=' + encodeURIComponent(langCode() || 'auto'), { method: 'POST', headers: { 'X-Token': SF.token }, body: new Blob(chunks.slice()) });
-        const data = await res.json();
-        if (active && recorder && data.text && !(talking() && SFSpeech.isEcho(data.text, spoken))) { box.value = baseText + data.text; box.dispatchEvent(new Event('input')); }
-      } catch (e) { /* the final pass will report a real problem */ }
-      busy = false;
-    }, 1400);
-    say('Listening... press ■ when you are done.');
-    // stop by itself: 2 seconds of quiet after you have spoken, or 60 seconds in total
-    audio = new AudioContext();
-    const meter = audio.createAnalyser(); meter.fftSize = 1024;
-    audio.createMediaStreamSource(stream).connect(meter);
-    const samples = new Float32Array(meter.fftSize);
-    let spoke = false, quiet = 0, total = 0, loud = 0, floor = 1;
-    audio.resume().catch(() => {});
-    timer = setInterval(() => {
-      meter.getFloatTimeDomainData(samples);
-      const level = Math.sqrt(samples.reduce((s, x) => s + x * x, 0) / samples.length);
-      setLevel(Math.min(1, level * 6));                                   // the real microphone level drives the button animation
-      // v0.33 BARGE-IN: while Forge talks, only a clearly louder, longer sound (you) counts and stops it.
-      if (talking()) {
-        loud = level > 0.04 ? loud + 1 : 0;
-        if (loud < 2) return;
-        hush(); spoke = true;
+        const text = (data.text || '').trim();
+        const input = box();
+        if (!text || looksLikeForge(text, c.near) || text.split(/\s+/).join('').length < 2) {   // nothing, or only Forge's own voice
+          input.value = c.base.trimEnd(); input.dispatchEvent(new Event('input'));
+          say(hands ? 'Mic is ON.' : 'I did not catch any words. Try again, a bit closer to the microphone.');
+          if (vstate === 'processing') setVState(hands ? 'listening' : 'off');
+          if (!hands) { closeMic(); micText('🎤'); } return;
+        }
+        hush(); say('');
+        input.value = c.base + text; input.dispatchEvent(new Event('input'));
+        if (!hands) { closeMic(); micText('🎤'); }
+        if (hands || $('#vSend').checked) { const out = input.value; setTimeout(() => { if (input.value === out) { input.value = ''; SF.send(out); } }, hands ? 150 : 700); } else input.focus();
+        if (vstate === 'processing' && !hands) setVState('off');
+      } catch (e) {
+        say(e.message); if (vstate === 'processing') setVState(hands ? 'listening' : 'off');
+        if (!hands) { closeMic(); micText('🎤'); }
       }
-      floor = Math.min(floor, level);                                   // the quietest moment = room noise
-      if (level > Math.max(0.008, Math.min(0.025, floor * 3))) { spoke = true; quiet = 0; } else quiet += 0.2;
-      total += 0.2;
-      if ((spoke && quiet > (hands ? 1.2 : 2)) || total > 60) stop();
-    }, 200);
+    };
+    const partial = async (c) => {                          // quick live words while you are still talking
+      if (busy || c.done || c.voiced * FRAME < 0.6) return;
+      busy = true;
+      try {
+        const res = await fetch('/api/voice?partial=1&lang=' + encodeURIComponent(langCode() || 'auto'), { method: 'POST', headers: { 'X-Token': SF.token }, body: wavOf(c.frames.slice(), outRate) });
+        const data = await res.json();
+        const text = (data.text || '').trim();
+        if (!c.done && text && !looksLikeForge(text, c.near)) { box().value = c.base + text; box().dispatchEvent(new Event('input')); }
+      } catch (e) { /* the final pass reports a real problem */ }
+      busy = false;
+    };
+
+    L.node.onaudioprocess = ev => {
+      if (!L.on) return;
+      const raw = ev.inputBuffer.getChannelData(0), frame = shrink(new Float32Array(raw), factor);
+      let sum = 0, peak = 0; for (let i = 0; i < raw.length; i++) { const a = Math.abs(raw[i]); sum += raw[i] * raw[i]; if (a > peak) peak = a; }
+      const level = Math.sqrt(sum / raw.length);
+      setLevel(Math.min(1, level * 6));                     // the real microphone level drives the button animation
+      const speaking = talking();
+      // room noise estimate: follows quiet moments (only while nothing is being said)
+      if (!cap && !speaking && level < floor * 2.5 + 0.004) floor = floor * 0.95 + level * 0.05; else if (!cap && !speaking) floor = Math.min(0.06, floor + 0.0003);
+      if (!(cap && cap.barged) && (speaking || cooling())) {   // HALF-DUPLEX (a capture that YOU started by interrupting goes on normally): Forge is talking (or just stopped)
+        pre.push(frame); if (pre.length > PRE) pre.shift();   // keep a short memory: if YOU interrupt, your first word is in it
+        if (cap && !cap.barged) { cap = null; }             // a sentence started by the echo is dropped
+        bargeCount = speaking && level > bargeThreshold() ? bargeCount + 1 : 0;
+        if (bargeCount >= 4 && speaking) { const got = pre.slice(-(bargeCount + 9)); pre = []; hush(); ttsEnded = 0; const used = bargeCount; bargeCount = 0; const b = box(); cap = { near: true, frames: got, voiced: used, peak, quiet: 0, base: b.value ? b.value.replace(/\s+$/, '') + ' ' : '', barged: true, done: false }; if (vstate !== 'error') setVState('listening'); }   // YOU interrupted
+        return;
+      }
+      bargeCount = 0;
+      if (!cap) {
+        pre.push(frame); if (pre.length > PRE) pre.shift();
+        onCount = level > threshold() ? onCount + 1 : 0;
+        if (onCount >= 3) {                                 // a voice began (about 0.12 s of clear sound)
+          const b = box();
+          cap = { near: nearTts(), frames: pre.slice(), voiced: onCount, peak, quiet: 0, base: b.value ? b.value.replace(/\s+$/, '') + ' ' : '', done: false };
+          pre = []; onCount = 0; lastPartial = Date.now();
+          say('Listening...');
+        }
+        return;
+      }
+      cap.frames.push(frame); cap.peak = Math.max(cap.peak, peak);
+      if (level > threshold()) { cap.voiced++; cap.quiet = 0; } else cap.quiet += FRAME;
+      if (Date.now() - lastPartial > 1400) { lastPartial = Date.now(); partial(cap); }
+      if (cap.quiet >= endQuiet() || cap.frames.length * FRAME > 30) {
+        const done = cap; done.done = true; cap = null; pre = [];
+        finish(done);
+      }
+    };
   }
   mics.forEach(m => m.addEventListener('click', () => {
-    if (hands) { hands = false; showOn(); clearTimeout(again); stop(); micText('🎤'); say(''); return; }   // click again = OFF
+    if (hands) { hands = false; showOn(); clearTimeout(again); stop(); hush(); micText('🎤'); say(''); return; }   // click again = OFF
     hands = true; showOn(); start();
   }));
 
@@ -19962,12 +20726,15 @@ Please write on <a href="https://github.com/DHARMAdr/Video-Ai/issues">the projec
   addEventListener('sf:sending', () => { if (vstate !== 'error') setVState('processing'); });   // command sent, waiting for Forge
   addEventListener('sf:reply', e => {
     if (vstate === 'processing') setVState(hands ? 'listening' : 'off');
+    recent = [String(e.detail || ''), ...recent].slice(0, 3);
     if (!$('#vSpeak').checked || !window.speechSynthesis) return;
     speechSynthesis.cancel();
     spoken = SFSpeech.shortSpoken(e.detail);                 // v0.33: only the main point is read
+    recent = [String(e.detail || ''), ...recent].slice(0, 3);   // v0.39: remember full answers so an echo of them is recognised
     const u = new SpeechSynthesisUtterance(spoken);
-    u.onstart = () => setVState('speaking');                 // switch to SPEAKING only when playback really begins
-    u.onend = u.onerror = () => { if (vstate === 'speaking') setVState(hands ? 'listening' : 'off'); };
+    ttsOn = true;                                            // v0.39: from now on the listener ignores the room (half-duplex)
+    u.onstart = () => { ttsOn = true; setVState('speaking'); };   // switch to SPEAKING only when playback really begins
+    u.onend = u.onerror = () => { ttsOn = false; ttsEnded = Date.now(); if (vstate === 'speaking') setVState(hands ? 'listening' : 'off'); };
     speechSynthesis.speak(u);
   });
 })();
@@ -20183,9 +20950,15 @@ _model = None
 #   5. Partial (live) pass is fast (beam 1); the final pass is careful (beam 5, temperature fallback).
 # HOW TO IMPROVE: use the "medium" model if the PC is fast; add your own words (project names) to HINT.
 # ---------------------------------------------------------------------------------------------------------------
-HINT = ("ShortsForge, Forge. Commands: open the editor, go to clips, go to create, open settings, make shorts, "
-        "trim clip, split, zoom in, zoom out, play, pause, undo, export, add text, add music, "
-        "find videos, remind me, show my goals, daily digest, plan my day.")
+# v0.39 ROOT CAUSE of "random commands": the hint used to be a list of COMMANDS ("open the editor, go to clips ...").
+# On silence or speaker echo Whisper prints its hint back, and Forge then RAN those words. The hint is now only a list of
+# single words (names and nouns), never a phrase that is a command, and anything that looks like the hint is thrown away.
+HINT = "ShortsForge, Forge, timeline, captions, soundtrack, thumbnail, playhead, keyframe, overlay."
+# What Whisper "hears" in silence or noise. These are never real commands, so they are dropped.
+JUNK = {"you", "thank you", "thanks", "thanks for watching", "thank you for watching", "bye", "bye bye", "okay", "ok", "so",
+        "the end", "um", "uh", "hmm", "mm", "oh", "yeah", "please subscribe", "subtitles by the amara org community",
+        "i ll be right back", "see you next time", "forge"}
+QUIET = 0.004                           # average loudness (0..1) below which a WAV recording is just silence
 LANGS = {"en", "hi", "es", "fr", "de", "pt", "ar", "ta", "te", "bn", "mr", "gu", "ur", "ru", "ja", "ko", "zh", "id", "it", "tr"}
 
 
@@ -20204,6 +20977,37 @@ def _mostly_latin(text: str) -> bool:
         return True
     latin = sum(1 for c in letters if ord(c) < 0x250)
     return latin / len(letters) >= 0.7
+
+
+def _words(text: str) -> list:
+    return "".join(c.lower() if c.isalnum() else " " for c in str(text)).split()
+
+
+def is_junk(text: str) -> bool:
+    """True for words that are invented from silence/noise: stock phrases, or the hint text played back."""
+    w = _words(text)
+    if not w:
+        return True
+    if " ".join(w) in JUNK:
+        return True
+    hint = set(_words(HINT))
+    return len(w) >= 2 and all(x in hint for x in w)           # nothing but hint words = the hint repeated
+
+
+def wav_is_silent(data: bytes) -> bool:
+    """Quick check for a 16 bit WAV from the new listener: is it only silence? (other formats: False = let Whisper try)"""
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        return False
+    pcm = data[44:]
+    count = len(pcm) // 2
+    if count < 1600:
+        return True
+    import array
+    samples = array.array("h", pcm[: count * 2])
+    step = max(1, count // 8000)                                # look at up to ~8000 samples; quick
+    part = samples[::step]
+    loud = (sum(x * x for x in part) / len(part)) ** 0.5 / 32768
+    return loud < QUIET
 
 
 def _load():
@@ -20232,6 +21036,8 @@ def transcribe_audio(data: bytes, language: str = "en", partial: bool = False) -
     if len(data) > MAX_AUDIO:
         raise ValueError("That recording is too long.")
     lang = clean_language(language)
+    if wav_is_silent(data):
+        return ""                                      # silence: do not ask Whisper (it would invent words)
     handle, name = tempfile.mkstemp(suffix=".webm", prefix="sf_voice_")
     try:
         with os.fdopen(handle, "wb") as out:
@@ -20253,6 +21059,8 @@ def transcribe_audio(data: bytes, language: str = "en", partial: bool = False) -
                         options.pop(key, None)
                     segments, info = _load().transcribe(name, **options)
                 text = " ".join(s.text.strip() for s in segments if _keep(s)).strip()
+                if is_junk(text):
+                    return ""
                 if lang and not _mostly_latin(text) and lang in ("en", "es", "fr", "de", "pt", "it", "id", "tr"):
                     return ""                          # English locked but the result is another alphabet: reject
                 return text
@@ -40511,7 +41319,9 @@ class SpeechAccuracy(unittest.TestCase):
 
     def test_hint_is_given(self):
         _t, fake = self.run_with([seg("go to clips")])
-        self.assertIn("go to clips", fake.calls[0]["initial_prompt"])
+        # v0.39: the hint is only names/nouns now (a command-like hint was played back by Whisper and run as commands)
+        self.assertIn("ShortsForge", fake.calls[0]["initial_prompt"])
+        self.assertNotIn("go to clips", fake.calls[0]["initial_prompt"])
 
     def test_unsure_and_looping_parts_are_dropped(self):
         text, _f = self.run_with([seg("open the editor"), seg("terima kasih", lp=-1.9), seg("la la la la", cr=3.5),
@@ -40563,7 +41373,7 @@ class PageMarkers(unittest.TestCase):
 
     def test_live_typing_and_language(self):
         self.assertIn("partial=1", self.js)
-        self.assertIn("recorder.start(400)", self.js)
+        self.assertIn("createScriptProcessor", self.js)   # v0.39: one open microphone cut into sentences (no MediaRecorder)
         self.assertIn("echoCancellation", self.js)
         self.assertIn("/api/voice?lang=", self.js)
 
@@ -40586,6 +41396,121 @@ class ServerSavesProvider(unittest.TestCase):
             self.assertEqual(store.data["provider"], "builtin")
             with self.assertRaises(ValueError):
                 store.update({"provider": "bogus"})
+
+
+if __name__ == "__main__":
+    unittest.main()
+````
+
+### FILE: tests/test_v039.py
+````
+"""v0.39 tests: no random commands from silence/echo, voice detector rules, editor split CSS, voice package.
+Written in simple steps; each test says what it protects."""
+import os
+import re
+import shutil
+import subprocess
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STATIC = os.path.join(ROOT, "shortsforge", "app", "static")
+
+
+def read(*parts):
+    with open(os.path.join(ROOT, *parts), encoding="utf-8") as f:
+        return f.read()
+
+
+class VoiceServerSide(unittest.TestCase):
+    def test_hint_has_no_commands(self):
+        """The old hint was a list of commands. Whisper printed it back on silence and Forge ran it."""
+        from shortsforge.app import voice, router
+        self.assertNotIn("open the editor", voice.HINT.lower())
+        self.assertIsNone(router.parse_many(voice.HINT))
+
+    def test_junk_is_dropped(self):
+        from shortsforge.app import voice
+        for t in ["Thank you.", "thanks for watching", "you", "ShortsForge, Forge", "timeline captions", "", "  "]:
+            self.assertTrue(voice.is_junk(t), t)
+        for t in ["open the editor", "zoom in", "go to clips"]:
+            self.assertFalse(voice.is_junk(t), t)
+
+    def test_silent_wav_is_not_sent_to_whisper(self):
+        import struct
+        from shortsforge.app import voice
+
+        def wav(samples):
+            data = struct.pack("<%dh" % len(samples), *samples)
+            return b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 16000, 32000, 2, 16) + b"data" + struct.pack("<I", len(data)) + data
+        self.assertTrue(voice.wav_is_silent(wav([0] * 16000)))
+        self.assertTrue(voice.wav_is_silent(wav([3, -3] * 8000)))            # room hiss
+        self.assertFalse(voice.wav_is_silent(wav([6000, -6000] * 8000)))     # real sound
+        self.assertFalse(voice.wav_is_silent(b"\x1aE\xdf\xa3 webm bytes"))   # other formats: let Whisper try
+
+    def test_silence_returns_empty_without_model(self):
+        from shortsforge.app import voice
+        silent = b"RIFF" + b"\0\0\0\0" + b"WAVEfmt " + b"\0" * 16 + b"data" + b"\0\0\0\0" + b"\0" * 32000
+        self.assertEqual(voice.transcribe_audio(silent, language="en"), "")
+
+
+class RouterGuards(unittest.TestCase):
+    def test_forge_own_sentences_are_not_commands(self):
+        from shortsforge.app import router
+        for t in ["I have opened the clips tab for you", "Here are your clips", "The rest is on screen", "I did not understand that"]:
+            self.assertIsNone(router.parse_many(t), t)
+
+    def test_real_commands_still_work(self):
+        from shortsforge.app import router
+        got = router.parse_many("open the editor then go to clips")
+        self.assertEqual([g["intent"] for g in got], ["screen", "screen"])
+
+
+class EditorSplit(unittest.TestCase):
+    def test_no_css_forces_the_split(self):
+        """Root cause of the stuck divider: min-height 400px / clamp() on the preview row beat layout.js."""
+        html = read("shortsforge", "app", "static", "index.html")
+        self.assertNotIn("max(var(--top-h, 46%), 400px)", html)
+        self.assertNotIn("clamp(250px, 34vh, 330px)", html)
+        self.assertNotIn("#view-editor .tlwrap { min-height: 230px", html)
+        self.assertIn("flex: 0 0 var(--top-h, 46%)", html)
+
+    def test_layout_js_keeps_a_hand_set_top(self):
+        js = read("shortsforge", "app", "static", "layout.js")
+        self.assertIn("topManual", js)
+        self.assertIn("saved.top = topManual", js)
+
+
+class VoiceFront(unittest.TestCase):
+    def test_voice_js_rules(self):
+        js = read("shortsforge", "app", "static", "voice.js")
+        for marker in ["HALF-DUPLEX", "createScriptProcessor", "looksLikeForge", "bargeThreshold", "closeMic"]:
+            self.assertIn(marker, js)
+        self.assertNotIn("new MediaRecorder", js)        # the per-sentence recorder caused lost words
+
+    @unittest.skipUnless(shutil.which("node"), "node is needed")
+    def test_echo_rule_in_speech_js(self):
+        code = ("global.window={};require(%r);const S=window.SFSpeech;"
+                "console.log(JSON.stringify([S.isEcho('opened the editor tab','Opened the editor tab.'),"
+                "S.isEcho('go to the editor','Switched to the editor tab',true),S.isEcho('zoom in','Opened the editor tab.',true)]))"
+                % os.path.join(STATIC, "speech.js"))
+        out = subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.stdout.strip(), "[true,true,false]", out.stderr)
+
+
+class VoicePackage(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "node is needed")
+    def test_package_tests_pass(self):
+        folder = os.path.join(ROOT, "packages", "voice-assistant", "tests")
+        files = [os.path.join(folder, f) for f in os.listdir(folder) if f.endswith(".test.js")]
+        out = subprocess.run(["node", "--test"] + files, capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.returncode, 0, out.stdout[-1500:])
+        self.assertRegex(out.stdout, r"# fail 0")
+
+    def test_package_has_the_plan_parts(self):
+        base = os.path.join(ROOT, "packages", "voice-assistant")
+        for rel in ["package.json", "README.md", "src/states.js", "src/controller.js", "src/audio.js", "src/providers.js",
+                    "src/ui.js", "src/voice-assistant.css", "src/index.d.ts", "adapters/shortsforge-adapter.js"]:
+            self.assertTrue(os.path.exists(os.path.join(base, rel)), rel)
 
 
 if __name__ == "__main__":
@@ -41228,4 +42153,207 @@ output_key = "clean_content"
 tool_name = "think"
 arguments_template = '{"thought": "Summarize the content into 5-7 key bullet points: {clean_content}"}'
 output_key = "summary"
+````
+
+### FILE: tools/voice_mock/README.md
+````
+# Voice mock tools (v0.39)
+Test the microphone WITHOUT a microphone: real speech audio is made with espeak-ng, played into the page as the "microphone",
+and a word-list recogniser stands in for Whisper. The real ShortsForge server answers the chat.
+
+    pip install playwright espeakng-loader pocketsphinx && playwright install chromium
+    python -m shortsforge            # prints the address with ?t=TOKEN
+    SF_URL="http://127.0.0.1:PORT/?t=TOKEN" python tools/voice_mock/voice_mock.py
+
+`voice_mock.py` checks: mic turns LISTENING, silence sends nothing, command 1, Forge's own voice is ignored, commands 2 and 3 in a
+row, speaking over Forge stops it and sends the new words, a noise burst runs nothing (11 checks).
+`split_probe.py` drags the editor divider and prints the sizes. `tts.py` makes speech, `jsgf.py` is the stand-in recogniser.
+HONEST LIMIT: the stand-in only knows a small list of phrases, so this tests the audio pipeline, not Whisper's accuracy.
+````
+
+### FILE: tools/voice_mock/jsgf.py
+````
+# Constrained recogniser for tests: which of the known command phrases is in this 16 kHz audio?
+import pocketsphinx, os, subprocess
+import os
+S=os.path.dirname(os.path.abspath(__file__))     # work files live next to this script
+PHRASES=["open the editor","go to clips","go to create","open settings","zoom in","zoom out","play the video","pause","show my clips","make a short","close the gaps","undo that"]
+open(S+'/cmd.gram','w').write("#JSGF V1.0;\ngrammar cmd;\npublic <cmd> = "+" | ".join(PHRASES)+" ;\n")
+def hear(wav_bytes_16k):
+    d=pocketsphinx.Decoder(samprate=16000, jsgf=S+'/cmd.gram')
+    d.start_utt(); d.process_raw(wav_bytes_16k,False,True); d.end_utt()
+    return d.hyp().hypstr if d.hyp() else ''
+def hear_any(data):
+    p=subprocess.run(['ffmpeg','-loglevel','error','-i','pipe:0','-ar','16000','-ac','1','-f','s16le','pipe:1'],input=data,capture_output=True)
+    return hear(p.stdout)
+````
+
+### FILE: tools/voice_mock/split_probe.py
+````
+import re, json, sys
+from playwright.sync_api import sync_playwright
+import os
+S=os.path.dirname(os.path.abspath(__file__))     # work files live next to this script
+url=os.environ.get("SF_URL") or re.search(r'http\S+',open(S+"/server.txt").read()).group(0)   # SF_URL = the address with ?t=<token> that the app prints
+init=sys.argv[1] if len(sys.argv)>1 else ''
+def m(pg):
+    return pg.evaluate("""()=>{const v=document.querySelector('#view-editor');const g=s=>{const e=document.querySelector(s);if(!e)return null;const r=e.getBoundingClientRect();return [Math.round(r.top),Math.round(r.height)]};
+      return {top:v.style.getPropertyValue('--top-h'),tl:v.style.getPropertyValue('--tl-h'),emain:g('.emain'),wrap:g('#eTlWrap'),left:g('.eleft'),splitV:g('.split-v'),lock:document.querySelector('#ePanelLock').checked,scrollH:v.scrollHeight,clientH:v.clientHeight, wrapStyle:document.querySelector('#eTlWrap').getAttribute('style'), leftStyle:document.querySelector('.eleft').getAttribute('style')}}""")
+with sync_playwright() as p:
+    b=p.chromium.launch(); ctx=b.new_context(viewport={'width':1920,'height':1080}); pg=ctx.new_page()
+    errs=[]; pg.on('pageerror',lambda e:errs.append(str(e)))
+    if init: pg.add_init_script(init)
+    pg.goto(url); pg.wait_for_timeout(1200)
+    pg.click('[data-view=editor]'); pg.wait_for_timeout(1500)
+    print('before',m(pg))
+    sv=pg.query_selector('.split-v'); bb=sv.bounding_box(); print('splitV box',bb)
+    if bb:
+        x=bb['x']+bb['width']/2; y=bb['y']+bb['height']/2
+        pg.mouse.move(x,y); pg.mouse.down(); pg.mouse.move(x,y-120,steps=8); pg.mouse.up(); pg.wait_for_timeout(400)
+        print('after drag up 120',m(pg))
+    if bb:
+        bb=pg.query_selector('.split-v').bounding_box(); x=bb['x']+bb['width']/2; y=bb['y']+5
+        pg.mouse.move(x,y); pg.mouse.down(); pg.mouse.move(x,y+150,steps=8); pg.mouse.up(); pg.wait_for_timeout(400)
+        print('after drag DOWN 150',m(pg))
+    pg.screenshot(path=S+'/split.png')
+    print('errs',errs)
+````
+
+### FILE: tools/voice_mock/tts.py
+````
+# Offline text-to-speech with espeak-ng (from the pip package espeakng-loader). Makes real speech audio for mic tests.
+import ctypes, wave, sys, espeakng_loader, array
+lib = ctypes.CDLL(espeakng_loader.get_library_path())
+CB = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.POINTER(ctypes.c_short), ctypes.c_int, ctypes.c_void_p)
+buf = array.array('h')
+def cb(wav, n, ev):
+    if wav and n > 0: buf.extend(wav[i] for i in range(n))
+    return 0
+_cb = CB(cb)
+lib.espeak_Initialize.restype = ctypes.c_int
+rate = lib.espeak_Initialize(1, 0, espeakng_loader.get_data_path().encode(), 0)
+lib.espeak_SetSynthCallback(_cb)
+lib.espeak_SetVoiceByName(b"en-us")
+lib.espeak_SetParameter(1, 150, 0)      # rate (words per minute)
+def synth(text):
+    buf.__init__('h') if False else None
+    del buf[:]
+    t = text.encode()
+    lib.espeak_Synth(t, len(t) + 1, 0, 1, 0, 0x1, None, None)   # espeakCHARS_UTF8
+    lib.espeak_Synchronize()
+    return array.array('h', buf), rate
+def save(path, text, gap=0.0):
+    data, sr = synth(text)
+    with wave.open(path, 'wb') as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes(data.tobytes())
+    return len(data) / sr
+if __name__ == '__main__':
+    print(save(sys.argv[1], sys.argv[2]))
+````
+
+### FILE: tools/voice_mock/voice_mock.py
+````
+# End-to-end voice mock: REAL speech audio (espeak-ng) goes into the page as the microphone; a grammar recogniser (pocketsphinx)
+# stands in for Whisper; the real ShortsForge server answers the chat. Checks the half-duplex / echo / barge-in rules.
+import re, json, base64, io, sys, wave, array, time
+import os
+S=os.path.dirname(os.path.abspath(__file__)); sys.path[:0]=[S]     # work files live next to this script
+import tts, jsgf
+from playwright.sync_api import sync_playwright
+url=os.environ.get("SF_URL") or re.search(r'http\S+',open(S+"/server.txt").read()).group(0)   # SF_URL = the address with ?t=<token> that the app prints
+res=[]; ok=lambda n,c: (res.append(bool(c)), print(('PASS ' if c else 'FAIL ')+n))
+def wav_b64(text, peak=0.8):
+    data,sr=tts.synth(text); a=array.array('h',data); m=max(abs(x) for x in a) or 1
+    a=array.array('h',[int(x*peak*32767/m) for x in a]); b=io.BytesIO()
+    w=wave.open(b,'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes(a.tobytes()); w.close()
+    return base64.b64encode(b.getvalue()).decode(), len(a)/sr
+INIT="""
+window.__ac=new AudioContext(); window.__dest=__ac.createMediaStreamDestination();
+navigator.mediaDevices.getUserMedia=async()=>__dest.stream;
+window.__play=async(b64,gain)=>{const bin=atob(b64),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
+  const buf=await __ac.decodeAudioData(u.buffer);const s=__ac.createBufferSource();s.buffer=buf;const g=__ac.createGain();g.gain.value=gain;s.connect(g);g.connect(__dest);s.start();return buf.duration};
+// a little room noise
+{const n=__ac.createBufferSource(),b=__ac.createBuffer(1,__ac.sampleRate*2,__ac.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*0.004;n.buffer=b;n.loop=true;n.connect(__dest);n.start();}
+window.__tts=[];window.__cancelsWhileSpeaking=0;
+class U{constructor(t){this.text=t}};window.SpeechSynthesisUtterance=U;
+const ss={speaking:false,_u:null,_t:0,
+  speak(u){this.speaking=true;this._u=u;window.__tts.push(u.text);u.onstart&&u.onstart();window.__pyEcho(u.text);this._t=setTimeout(()=>this._end(),window.__ttsMs||3500)},
+  cancel(){if(this.speaking){window.__cancelsWhileSpeaking++;clearTimeout(this._t);this._end()}},
+  _end(){const u=this._u;this.speaking=false;this._u=null;u&&u.onend&&u.onend()}};
+Object.defineProperty(window,'speechSynthesis',{value:ss});
+delete window.SpeechRecognition; delete window.webkitSpeechRecognition;
+"""
+with sync_playwright() as p:
+    b=p.chromium.launch(args=['--autoplay-policy=no-user-gesture-required'])
+    ctx=b.new_context(viewport={'width':1366,'height':768}); pg=ctx.new_page(); errs=[]
+    pg.on('pageerror',lambda e:errs.append(str(e)))
+    chats=[]; voices=[]
+    def chat(route):
+        r=route.request
+        if r.method=='POST' and r.post_data:
+            try: chats.append(json.loads(r.post_data).get('text'))
+            except Exception: pass
+        route.continue_()
+    pg.route('**/api/chat',chat)
+    def voice(route):
+        req=route.request; body=req.post_data_buffer or b''
+        text=jsgf.hear_any(body); open(S+'/posted_%d.wav'%len(voices),'wb').write(body); voices.append(('partial' if 'partial=1' in req.url else 'final', text, len(body)))
+        route.fulfill(status=200,content_type='application/json',body=json.dumps({'text':text}))
+    pg.route('**/api/voice*',voice)
+    pg.expose_function('__pyEcho', lambda text: None)   # replaced below (needs the page): play Forge's own voice into the mic
+    clips={}
+    def echo(text):
+        b64,d=wav_b64(text,0.9); pg.evaluate("([b,g])=>__play(b,g)",[b64,0.35])   # quiet: the room hears the speaker, echo cancelling already removed some
+    # expose_function can only be registered once, so route through a second hook
+    pg.add_init_script(INIT)
+    pg.goto(url); pg.wait_for_timeout(1200)
+    def say(text, gain=1.0, gap=0.2):
+        if text not in clips: clips[text]=wav_b64(text)
+        b64,d=clips[text]; pg.evaluate("([b,g])=>__play(b,g)",[b64,gain]); pg.wait_for_timeout(int((d+gap)*1000)); return d
+    # connect the echo hook: page calls __pyEcho(text); we poll window.__tts instead (sync API cannot call back into the page from inside a callback)
+    pg.click('[data-view=ask]'); pg.wait_for_timeout(400)
+    pg.evaluate("window.__vals=[];document.querySelector('#chatInput').addEventListener('input',e=>__vals.push(e.target.value))")
+    pg.click('#mic'); pg.wait_for_timeout(900)
+    ok('mic LISTENING after click (%s)'%pg.get_attribute('#mic','data-vstate'), pg.get_attribute('#mic','data-vstate')=='listening')
+    pg.wait_for_timeout(2500)
+    ok('silence for 2.5 s sends nothing to the speech engine', not [v for v in voices if v[0]=='final'] and not chats)
+    # 1) first command
+    say('open the editor'); pg.wait_for_timeout(2500)
+    ok('command 1 reached the chat: %r'%chats, chats[:1]==['open the editor'])
+    ok('words appeared in the text box while speaking: %r'%pg.evaluate('__vals.slice(0,3)'), 'open the editor' in pg.evaluate('__vals'))
+    # Forge answers aloud (stub 3.5 s). Play its voice into the mic like speakers would.
+    t0=time.time()
+    while not pg.evaluate("__tts.length") and time.time()-t0<8: pg.wait_for_timeout(200)
+    spoken=pg.evaluate("__tts[__tts.length-1]"); print('Forge says:',repr(spoken))
+    pg.wait_for_timeout(200)
+    if pg.evaluate("__ac && speechSynthesis.speaking"): echo(spoken)
+    pg.wait_for_timeout(4800)
+    n_after=len(chats)
+    ok('Forge heard itself? (must not send again). chats=%r'%chats, n_after==1)
+    ok('state back to listening after Forge stops', pg.get_attribute('#mic','data-vstate')=='listening')
+    # 2) two commands in a row
+    say('zoom in',gap=1.8); say('open settings',gap=2.6)
+    ok('2nd and 3rd command both arrive in order: %r'%chats, chats[1:3]==['zoom in','open settings'] or [c for c in chats if c in('zoom in','open settings')]==['zoom in','open settings'])
+    # wait for any Forge speech to finish
+    pg.wait_for_timeout(5000)
+    # 3) barge-in: Forge speaks; the user talks LOUD over it
+    pg.evaluate("window.__ttsMs=6000"); before=len(chats); c0=pg.evaluate("__cancelsWhileSpeaking")
+    say('undo that',gap=0.1)   # command that triggers an answer
+    t0=time.time()
+    while not pg.evaluate("speechSynthesis.speaking") and time.time()-t0<8: pg.wait_for_timeout(200)
+    pg.wait_for_timeout(600)
+    say('zoom out',gain=1.0,gap=2.5)
+    ok('speaking over Forge stopped it', pg.evaluate("__cancelsWhileSpeaking")>c0)
+    ok('the interrupting words were sent: %r'%chats[before:], 'zoom out' in chats[before:])
+    pg.wait_for_timeout(2500)
+    # 4) noise burst is not a command
+    pg.evaluate("""()=>{const b=__ac.createBuffer(1,__ac.sampleRate,__ac.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*0.3;const s=__ac.createBufferSource();s.buffer=b;s.connect(__dest);s.start()}""")
+    k=len(chats); pg.wait_for_timeout(4000)
+    ok('a noise burst did not run anything', len(chats)==k)
+    pg.screenshot(path=S+'/mock39.png')
+    print('chats:',chats); print('voice calls:',[(a,b_) for a,b_,c in voices][:30]); print('errs',errs)
+    pg.evaluate("document.querySelector('#mic').click()"); pg.wait_for_timeout(500)
+    ok('mic OFF after click', pg.get_attribute('#mic','data-vstate')=='off')
+    ok('no page errors', not errs)
+print('RESULT', sum(res),'/',len(res))
 ````

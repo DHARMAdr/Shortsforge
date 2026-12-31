@@ -53,7 +53,9 @@ class SpeechAccuracy(unittest.TestCase):
 
     def test_hint_is_given(self):
         _t, fake = self.run_with([seg("go to clips")])
-        self.assertIn("go to clips", fake.calls[0]["initial_prompt"])
+        # v0.39: the hint is only names/nouns now (a command-like hint was played back by Whisper and run as commands)
+        self.assertIn("ShortsForge", fake.calls[0]["initial_prompt"])
+        self.assertNotIn("go to clips", fake.calls[0]["initial_prompt"])
 
     def test_unsure_and_looping_parts_are_dropped(self):
         text, _f = self.run_with([seg("open the editor"), seg("terima kasih", lp=-1.9), seg("la la la la", cr=3.5),
@@ -105,7 +107,7 @@ class PageMarkers(unittest.TestCase):
 
     def test_live_typing_and_language(self):
         self.assertIn("partial=1", self.js)
-        self.assertIn("recorder.start(400)", self.js)
+        self.assertIn("createScriptProcessor", self.js)   # v0.39: one open microphone cut into sentences (no MediaRecorder)
         self.assertIn("echoCancellation", self.js)
         self.assertIn("/api/voice?lang=", self.js)
 

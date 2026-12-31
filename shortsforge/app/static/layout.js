@@ -37,13 +37,14 @@
   if (!view || !emain || !left || !side || !wrap) return;            // an older page: do nothing
 
   const KEY = 'sf.layout';
-  const MIN_TOP = 190, PREFER_TOP = 270, MIN_TL = 90, MIN_SIDE = 220, SIDE_FRACTION = 0.25, TOP_FRACTION = 0.5, KEY_STEP = 16;
+  const MIN_TOP = 220, PREFER_TOP = 270, MIN_TL = 90, MIN_SIDE = 220, SIDE_FRACTION = 0.25, TOP_FRACTION = 0.5, KEY_STEP = 16;
   const wide = () => matchMedia('(min-width: 861px)').matches;       // phones keep the stacked page
 
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { saved = {}; }
   const store = () => { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) { /* storage may be blocked */ } };
   let tlManual = Number.isFinite(saved.tl) ? saved.tl : null;        // timeline height chosen by hand (px), or null = automatic
+  let topManual = Number.isFinite(saved.top) ? saved.top : null;      // v0.39: preview-row height chosen by hand (px), or null = automatic
   let sideW = Number.isFinite(saved.side) ? saved.side : null;       // right panel width chosen by hand (px), or null = default
 
   // ---- build the two dividers ------------------------------------------------------------------
@@ -100,8 +101,9 @@
   let lastTracks = -1;
   function fit() {
     if (!wide() || view.hidden) { view.style.removeProperty('--top-h'); wrap.classList.remove('fixed'); return; }
-    const free = freeSpace();
-    if (free <= 0) return;
+    // v0.39: on a small window `free` can be 0 or less. It used to stop here, so the dividers did nothing. Now we keep
+    // the smallest sizes and the workspace scrolls instead.
+    const free = Math.max(freeSpace(), MIN_TOP + MIN_TL);
     const need = trackNeed();
     const trackCount = document.querySelectorAll('#eHeads .thead').length;
     lastTracks = trackCount;
@@ -112,7 +114,8 @@
     const baseTl = Math.max(MIN_TL, Math.min(free * 0.38, free - PREFER_TOP));          // the timeline's share when it has few tracks
     const wanted = tlManual !== null ? tlManual : baseTl;                              // a hand-set height is a floor, not a cap
     const tl = Math.max(MIN_TL, wanted, need);                                         // never smaller than the tracks need
-    const top = Math.max(MIN_TOP, free - Math.min(maxTl, Math.max(MIN_TL, wanted)));   // preview row ignores the track count
+    const auto = Math.max(MIN_TOP, free - Math.min(maxTl, Math.max(MIN_TL, wanted)));   // preview row ignores the track count
+    const top = topManual !== null ? Math.max(MIN_TOP, topManual) : auto;              // v0.39: a hand-set top height always wins
     view.style.setProperty('--top-h', px(top));
     view.style.setProperty('--tl-h', px(tl));
     wrap.classList.add('fixed');
@@ -145,13 +148,15 @@
       onMove(0);
     });
   }
-  let sideStart = 0, tlStart = 0;
+  let sideStart = 0, tlStart = 0, topStart = 0;
   const currentSide = () => parseFloat(getComputedStyle(view).getPropertyValue('--side-w')) || side.offsetWidth;
+  const currentTop = () => parseFloat(getComputedStyle(view).getPropertyValue('--top-h')) || emain.offsetHeight;
   const currentTl = () => parseFloat(getComputedStyle(view).getPropertyValue('--tl-h')) || wrap.offsetHeight;
   splitH.addEventListener('pointerdown', () => { sideStart = currentSide(); });
-  splitV.addEventListener('pointerdown', () => { tlStart = currentTl(); });
+  splitV.addEventListener('pointerdown', () => { tlStart = currentTl(); topStart = currentTop(); });
   drag(splitH, 'h', dx => { sideW = sideStart - dx; fit(); }, () => { saved.side = sideW; store(); });      // moving right makes the panel narrower
-  drag(splitV, 'v', dy => { tlManual = tlStart - dy; fit(); }, () => { saved.tl = tlManual; store(); });    // moving down makes the timeline smaller
+  // v0.39: dragging the line moves BOTH rows: down = preview row taller (and the timeline shorter, as far as its tracks allow).
+drag(splitV, 'v', dy => { topManual = Math.max(MIN_TOP, topStart + dy); tlManual = Math.max(MIN_TL, tlStart - dy); fit(); }, () => { saved.top = topManual; saved.tl = tlManual; store(); });
 
   function key(e, which) {                                           // keyboard: arrows, Home (smallest), End (largest)
     if (locked()) return;
@@ -161,16 +166,16 @@
     e.preventDefault();
     const now = h ? currentSide() : currentTl();
     const next = e.key === more ? now + KEY_STEP : e.key === less ? now - KEY_STEP : e.key === 'Home' ? 0 : 99999;
-    if (h) { sideW = next; saved.side = sideW; } else { tlManual = next; saved.tl = tlManual; }
+    if (h) { sideW = next; saved.side = sideW; } else { const d = next - now; topManual = Math.max(MIN_TOP, currentTop() - d); tlManual = Math.max(MIN_TL, next); saved.top = topManual; saved.tl = tlManual; }
     store(); fit();
   }
   splitH.addEventListener('keydown', e => key(e, 'h'));
   splitV.addEventListener('keydown', e => key(e, 'v'));
   splitH.addEventListener('dblclick', () => { sideW = null; delete saved.side; store(); fit(); });
-  splitV.addEventListener('dblclick', () => { tlManual = null; delete saved.tl; store(); fit(); });
+  splitV.addEventListener('dblclick', () => { tlManual = null; topManual = null; delete saved.tl; delete saved.top; store(); fit(); });
 
   // The "Reset layout" button of the old panel system also resets the dividers.
-  const reset = $('#ePanelReset'); reset && reset.addEventListener('click', () => { sideW = null; tlManual = null; saved = {}; store(); fit(); });
+  const reset = $('#ePanelReset'); reset && reset.addEventListener('click', () => { sideW = null; tlManual = null; topManual = null; saved = {}; store(); fit(); });
 
   // ---- keep it fitted -----------------------------------------------------------------------------------------
   let queued = 0;

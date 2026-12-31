@@ -38,9 +38,15 @@ _model = None
 #   5. Partial (live) pass is fast (beam 1); the final pass is careful (beam 5, temperature fallback).
 # HOW TO IMPROVE: use the "medium" model if the PC is fast; add your own words (project names) to HINT.
 # ---------------------------------------------------------------------------------------------------------------
-HINT = ("ShortsForge, Forge. Commands: open the editor, go to clips, go to create, open settings, make shorts, "
-        "trim clip, split, zoom in, zoom out, play, pause, undo, export, add text, add music, "
-        "find videos, remind me, show my goals, daily digest, plan my day.")
+# v0.39 ROOT CAUSE of "random commands": the hint used to be a list of COMMANDS ("open the editor, go to clips ...").
+# On silence or speaker echo Whisper prints its hint back, and Forge then RAN those words. The hint is now only a list of
+# single words (names and nouns), never a phrase that is a command, and anything that looks like the hint is thrown away.
+HINT = "ShortsForge, Forge, timeline, captions, soundtrack, thumbnail, playhead, keyframe, overlay."
+# What Whisper "hears" in silence or noise. These are never real commands, so they are dropped.
+JUNK = {"you", "thank you", "thanks", "thanks for watching", "thank you for watching", "bye", "bye bye", "okay", "ok", "so",
+        "the end", "um", "uh", "hmm", "mm", "oh", "yeah", "please subscribe", "subtitles by the amara org community",
+        "i ll be right back", "see you next time", "forge"}
+QUIET = 0.004                           # average loudness (0..1) below which a WAV recording is just silence
 LANGS = {"en", "hi", "es", "fr", "de", "pt", "ar", "ta", "te", "bn", "mr", "gu", "ur", "ru", "ja", "ko", "zh", "id", "it", "tr"}
 
 
@@ -59,6 +65,37 @@ def _mostly_latin(text: str) -> bool:
         return True
     latin = sum(1 for c in letters if ord(c) < 0x250)
     return latin / len(letters) >= 0.7
+
+
+def _words(text: str) -> list:
+    return "".join(c.lower() if c.isalnum() else " " for c in str(text)).split()
+
+
+def is_junk(text: str) -> bool:
+    """True for words that are invented from silence/noise: stock phrases, or the hint text played back."""
+    w = _words(text)
+    if not w:
+        return True
+    if " ".join(w) in JUNK:
+        return True
+    hint = set(_words(HINT))
+    return len(w) >= 2 and all(x in hint for x in w)           # nothing but hint words = the hint repeated
+
+
+def wav_is_silent(data: bytes) -> bool:
+    """Quick check for a 16 bit WAV from the new listener: is it only silence? (other formats: False = let Whisper try)"""
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        return False
+    pcm = data[44:]
+    count = len(pcm) // 2
+    if count < 1600:
+        return True
+    import array
+    samples = array.array("h", pcm[: count * 2])
+    step = max(1, count // 8000)                                # look at up to ~8000 samples; quick
+    part = samples[::step]
+    loud = (sum(x * x for x in part) / len(part)) ** 0.5 / 32768
+    return loud < QUIET
 
 
 def _load():
@@ -87,6 +124,8 @@ def transcribe_audio(data: bytes, language: str = "en", partial: bool = False) -
     if len(data) > MAX_AUDIO:
         raise ValueError("That recording is too long.")
     lang = clean_language(language)
+    if wav_is_silent(data):
+        return ""                                      # silence: do not ask Whisper (it would invent words)
     handle, name = tempfile.mkstemp(suffix=".webm", prefix="sf_voice_")
     try:
         with os.fdopen(handle, "wb") as out:
@@ -108,6 +147,8 @@ def transcribe_audio(data: bytes, language: str = "en", partial: bool = False) -
                         options.pop(key, None)
                     segments, info = _load().transcribe(name, **options)
                 text = " ".join(s.text.strip() for s in segments if _keep(s)).strip()
+                if is_junk(text):
+                    return ""
                 if lang and not _mostly_latin(text) and lang in ("en", "es", "fr", "de", "pt", "it", "id", "tr"):
                     return ""                          # English locked but the result is another alphabet: reject
                 return text
