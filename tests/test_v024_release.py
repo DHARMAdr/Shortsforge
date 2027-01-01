@@ -19,7 +19,7 @@ class ReleaseFilesTests(unittest.TestCase):
 
     def test_checksums_release_and_optional_signing(self):
         self.assertIn("SHA256SUMS.txt", self.wf)
-        self.assertIn("softprops/action-gh-release", self.wf)
+        self.assertIn("gh @args", self.wf)   # v0.40: the release is made with the gh CLI (no third-party action)
         self.assertNotIn("if: startsWith(github.ref, 'refs/tags/v')\n        uses: softprops", self.wf)   # release on every build
         self.assertIn("SIGN_PFX_BASE64", self.wf)
         self.assertTrue((ROOT / "packaging/SIGNING.md").exists())

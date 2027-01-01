@@ -1253,6 +1253,8 @@ You asked me to do the four "improve further" items.
    `tools/voice_mock/run_ci.py`); the Windows build `needs` it. Actions moved to Node-24 majors (checkout/setup-python/
    upload-artifact v6); the release step uses the `gh` CLI instead of a third-party action.
 * Tests: `tests/test_v040.py` (19), node tests 14, voice mock 15/15 with real speech audio (incl. 3 wake-word checks).
+* First v0.40 Windows run (run 53140821820) hung 5 h in the "voice typing" step (cause unknown, that code is unchanged from v0.39) and was
+  cancelled; the step now has a 10 min limit + log. The same run showed `test_v024_release` still expected the old release action (fixed).
 * NOT tested: real Whisper accuracy, the Medium/Turbo download, real microphone/speakers in WebView2, the wake word with
   Whisper's real spelling of "Forge" (only a stand-in recogniser). The GitHub `browser-tests` job runs for the first time in the build.
   `test_router::test_make_without_video_is_friendly` still fails in the sandbox (also before this version).
