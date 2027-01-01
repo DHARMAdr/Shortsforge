@@ -14,3 +14,9 @@ packaging/assets/
 *.mkv
 shortsforge/viral_profile.learned.json
 *.gguf
+
+# voice mock work files (made every run)
+tools/voice_mock/posted_*.wav
+tools/voice_mock/cmd.gram
+tools/voice_mock/mock39.png
+tools/voice_mock/server.txt

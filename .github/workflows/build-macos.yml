@@ -21,9 +21,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
 
@@ -76,7 +76,7 @@ jobs:
       - name: Zip the app
         run: ditto -c -k --sequesterRsrc --keepParent dist/ShortsForge.app ShortsForge-Mac.zip
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ShortsForge-Mac
           path: ShortsForge-Mac.zip

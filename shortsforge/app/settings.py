@@ -36,6 +36,7 @@ DEFAULTS = {
     "builtin": {"model": "qwen3.5-9b"},    # which downloaded model to use
     "web": {"enabled": False, "api_key": ""},   # web search is OFF until you switch it on
     "video_folders": [],                   # extra folders where your recordings are
+    "voice": {"model": "small", "words": ""},   # v0.40: speech model (small | medium | turbo) and your own words
 }
 MASK = "•"                            # the dot character used to hide keys
 
@@ -103,6 +104,14 @@ class Settings:
                     folders = folders.splitlines()
                 clean["video_folders"] = [str(f).strip().strip('"') for f in folders
                                           if str(f).strip()][:10]
+            if "voice" in clean:                         # v0.40: only known values are kept
+                block = clean["voice"] if isinstance(clean["voice"], dict) else {}
+                clean["voice"] = {}
+                if "model" in block:
+                    clean["voice"]["model"] = block["model"] if block["model"] in ("small", "medium", "turbo") else "small"
+                if "words" in block:
+                    from . import voice as _voice
+                    clean["voice"]["words"] = _voice.clean_words(block["words"])
             if "name" in clean:
                 clean["name"] = (str(clean["name"]).strip() or "Forge")[:30]
             clean.pop("configured", None)

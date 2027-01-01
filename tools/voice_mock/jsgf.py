@@ -2,7 +2,7 @@
 import pocketsphinx, os, subprocess
 import os
 S=os.path.dirname(os.path.abspath(__file__))     # work files live next to this script
-PHRASES=["open the editor","go to clips","go to create","open settings","zoom in","zoom out","play the video","pause","show my clips","make a short","close the gaps","undo that"]
+PHRASES=["open the editor","go to clips","go to create","open settings","zoom in","zoom out","play the video","pause","show my clips","make a short","close the gaps","undo that","hey forge"]
 open(S+'/cmd.gram','w').write("#JSGF V1.0;\ngrammar cmd;\npublic <cmd> = "+" | ".join(PHRASES)+" ;\n")
 def hear(wav_bytes_16k):
     d=pocketsphinx.Decoder(samprate=16000, jsgf=S+'/cmd.gram')

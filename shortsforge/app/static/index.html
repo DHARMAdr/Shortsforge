@@ -1969,6 +1969,20 @@
           <option value="en-IN">English (India)</option><option value="en-US">English (US)</option><option value="en-GB">English (UK)</option>
           <option value="hi-IN">Hindi</option><option value="auto">Auto-detect (may guess wrong)</option>
         </select></label>
+      <!-- v0.40 VOICE: speech model, your own words, wake word. WHY: a bigger model hears more correctly; your own words
+           (project names) are written correctly; the wake word makes Forge react only after you say "Hey Forge". -->
+      <div class="stack" id="voiceBox">
+        <label class="field"><span>Speech model (how well Forge hears you)</span>
+          <select id="voiceModel" aria-label="Speech model">
+            <option value="small">Small - built in, fast, works offline</option>
+            <option value="medium">Medium - more accurate, 1.5 GB download once</option>
+            <option value="turbo">Turbo - most accurate, 1.6 GB download once, needs a fast PC</option>
+          </select></label>
+        <label class="field"><span>My words (names Forge should spell right, separated by commas)</span>
+          <input type="text" id="voiceWords" maxlength="400" placeholder="for example: Dharma, ValorantClips, Nexora" aria-label="My words"></label>
+        <label class="check"><input type="checkbox" id="voiceWake"> Wake word: only listen after I say "Hey Forge"</label>
+        <div class="row"><button type="button" id="voiceSave" class="primary">Save voice settings</button><span class="hint" id="voiceNow" role="status"></span></div>
+      </div>
       <div class="seg" role="radiogroup" aria-label="Which AI">
         <label><input type="radio" name="prov" value="builtin">Built-in<small>free, offline</small></label>
         <label><input type="radio" name="prov" value="anthropic" checked>Claude<small>needs an API key</small></label>
@@ -3536,7 +3550,7 @@
     try {
       const s = await api('/api/settings');
       $(`input[name=prov][value=${s.provider}]`).checked = true;
-      document.dispatchEvent(new CustomEvent('sf:settings-open', { detail: { provider: s.provider } }));
+      document.dispatchEvent(new CustomEvent('sf:settings-open', { detail: { provider: s.provider, voice: s.voice || {} } }));
       $('#aKey').value = s.anthropic.api_key; $('#aModel').value = s.anthropic.model;
       $('#oUrl').value = s.openai.base_url; $('#oModel').value = s.openai.model; $('#oKey').value = s.openai.api_key;
       const preset = [...$('#oPreset').options].find(o => o.value === s.openai.base_url);
@@ -3695,6 +3709,30 @@ document.addEventListener('play', e => {
     } catch (e) { now.textContent = 'Could not save: ' + e.message; }
   });
   document.addEventListener('sf:settings-open', e => show(e.detail.provider));
+
+  // ---- v0.40 voice settings: speech model + my words (saved on the PC) and the wake word (saved in this window) ----
+  const vModel = $('#voiceModel'), vWords = $('#voiceWords'), vWake = $('#voiceWake'), vNow = $('#voiceNow');
+  const modelNames = { small: 'Small', medium: 'Medium', turbo: 'Turbo' };
+  try { vWake.checked = localStorage.getItem('sf-wake') === '1'; } catch (e) {}
+  async function voiceStatus() {
+    try {
+      const res = await fetch('/api/voice/status', { headers: { 'X-Token': window.SF.token } }); const st = await res.json();
+      let text = 'Working now: ' + (modelNames[st.active] || st.active) + ' model.';
+      if (st.state === 'downloading') text += ' Downloading ' + (modelNames[st.wanted] || st.wanted) + ' in the background (needs internet). Small is used until it is ready.';
+      else if (st.state === 'error' && st.wanted !== st.active) text += ' Could not download ' + (modelNames[st.wanted] || st.wanted) + ' (' + (st.error || 'offline') + '). Small is used.';
+      vNow.textContent = text;
+    } catch (e) { vNow.textContent = ''; }
+  }
+  document.addEventListener('sf:settings-open', e => { const v = e.detail.voice || {}; vModel.value = v.model || 'small'; vWords.value = v.words || ''; voiceStatus(); });
+  $('#voiceSave').addEventListener('click', async () => {
+    try { localStorage.setItem('sf-wake', vWake.checked ? '1' : '0'); } catch (err) {}
+    document.dispatchEvent(new CustomEvent('sf:wake-changed'));
+    try {
+      const res = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Token': window.SF.token }, body: JSON.stringify({ voice: { model: vModel.value, words: vWords.value } }) });
+      const data = await res.json(); if (!res.ok) throw new Error(data.error || res.statusText);
+      vWords.value = (data.voice && data.voice.words) || ''; vNow.textContent = 'Saved.'; setTimeout(voiceStatus, 1500);
+    } catch (err) { vNow.textContent = 'Could not save: ' + err.message; }
+  });
 })();
 </script>
 </body>

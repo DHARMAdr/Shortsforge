@@ -16,14 +16,40 @@ on:
     tags: ["v*"]
 
 jobs:
+  # v0.40 BROWSER TESTS: a real Chromium opens the real app page, real speech audio (espeak-ng) is played into it as the
+  # "microphone", and the page must turn it into commands (half-duplex, echo guard, barge-in, wake word).
+  # WHY: so a voice bug is found on GitHub in minutes, before a 40 minute Windows build is wasted on it.
+  # The Windows build below has `needs: browser-tests`, so it only starts when these pass.
+  # TO IMPROVE: also upload a screenshot when it fails; add the editor divider drag check (tools/voice_mock/split_probe.py).
+  browser-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install the app packages, the browser and the speech tools
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          pip install -r requirements-app.txt playwright espeakng-loader pocketsphinx
+          python -m playwright install --with-deps chromium
+      - name: The reusable voice package (node tests)
+        run: node --test packages/voice-assistant/tests/*.test.js
+      - name: The app copy of the package is up to date
+        run: python tools/sync_voice_package.py --check
+      - name: Microphone test in a real browser (it tries twice, because audio timing on a busy server can flake)
+        run: python tools/voice_mock/run_ci.py || python tools/voice_mock/run_ci.py
+
   build:
+    needs: browser-tests
     runs-on: windows-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
 
@@ -173,7 +199,7 @@ jobs:
           Get-FileHash ShortsForge-v${{ steps.ver.outputs.v }}-Windows.zip -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  ShortsForge-v${{ steps.ver.outputs.v }}-Windows.zip" } | Out-File -Encoding ascii SHA256SUMS.txt
           if (Test-Path dist\ShortsForge-v${{ steps.ver.outputs.v }}-Setup.exe) { Get-FileHash dist\ShortsForge-v${{ steps.ver.outputs.v }}-Setup.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  ShortsForge-v${{ steps.ver.outputs.v }}-Setup.exe" } | Out-File -Encoding ascii -Append SHA256SUMS.txt }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ShortsForge-v${{ steps.ver.outputs.v }}-Windows
           path: |
@@ -181,7 +207,7 @@ jobs:
             SHA256SUMS.txt
           compression-level: 0
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         continue-on-error: true
         with:
@@ -191,16 +217,18 @@ jobs:
           if-no-files-found: ignore
 
       - name: Publish on the Releases page (every build; a release download is a plain file, not a zip of a zip)
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}-build{1}', steps.ver.outputs.v, github.run_number) }}
-          name: ShortsForge v${{ steps.ver.outputs.v }} (build ${{ github.run_number }})
-          prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-          body: |
-            ShortsForge v${{ steps.ver.outputs.v }}. Download the Setup file (installer) or the Windows zip (portable).
-            If Chrome says the file is dangerous: that is because the file is new and not signed. Check it with SHA256SUMS.txt, then
-            click the three dots next to the download and choose Keep. Steps: packaging/SIGNING.md
-          files: |
-            ShortsForge-v${{ steps.ver.outputs.v }}-Windows.zip
-            dist/ShortsForge-v${{ steps.ver.outputs.v }}-Setup.exe
-            SHA256SUMS.txt
+        # v0.40: uses the GitHub CLI that is already on the runner instead of a third-party release action (which ran on old Node).
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.ver.outputs.v }}"
+          $isTag = "${{ github.ref }}".StartsWith("refs/tags/v")
+          $tag = if ($isTag) { "${{ github.ref_name }}" } else { "v$v-build${{ github.run_number }}" }
+          $notes = "ShortsForge v$v. Download the Setup file (installer) or the Windows zip (portable).`nIf Chrome says the file is dangerous: that is because the file is new and not signed. Check it with SHA256SUMS.txt, then click the three dots next to the download and choose Keep. Steps: packaging/SIGNING.md"
+          $files = @("ShortsForge-v$v-Windows.zip", "SHA256SUMS.txt")
+          if (Test-Path "dist\ShortsForge-v$v-Setup.exe") { $files += "dist\ShortsForge-v$v-Setup.exe" }
+          $args = @("release", "create", $tag) + $files + @("--title", "ShortsForge v$v (build ${{ github.run_number }})", "--notes", $notes, "--target", "${{ github.sha }}")
+          if (-not $isTag) { $args += "--prerelease" }
+          gh @args
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }

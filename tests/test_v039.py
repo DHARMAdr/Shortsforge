@@ -76,7 +76,8 @@ class EditorSplit(unittest.TestCase):
 
 class VoiceFront(unittest.TestCase):
     def test_voice_js_rules(self):
-        js = read("shortsforge", "app", "static", "voice.js")
+        # v0.40: the sentence cutter (half-duplex, barge-in) moved into the package copy static/va.js
+        js = read("shortsforge", "app", "static", "voice.js") + read("shortsforge", "app", "static", "va.js")
         for marker in ["HALF-DUPLEX", "createScriptProcessor", "looksLikeForge", "bargeThreshold", "closeMic"]:
             self.assertIn(marker, js)
         self.assertNotIn("new MediaRecorder", js)        # the per-sentence recorder caused lost words

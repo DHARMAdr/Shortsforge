@@ -1,10 +1,10 @@
-# ShortsForge - Rebuild Guide (v0.39.0)
+# ShortsForge - Rebuild Guide (v0.40.0)
 
 Everything needed to understand, plan, and recreate ShortsForge: what it is, how it looks (screenshots), how it is built, the prompts to give an AI coding assistant phase by phase, the key code of the newest version verbatim, how to test, build and release it.
 
 **Two files make the full recreation set** (keep them side by side with the `images/` folder):
 1. This guide (plan, prompts, design, key code, tests, release).
-2. `ShortsForge-Full-Source-v0.39.md` - the full text of every source file in the repo with a tiny extractor script. Running it re-creates the whole project folder. (Binary files - icons, ffmpeg, speech and AI models - are not text; `packaging/fetch_assets.py` downloads ffmpeg and models during the build.)
+2. `ShortsForge-Full-Source-v0.40.md` - the full text of every source file in the repo with a tiny extractor script. Running it re-creates the whole project folder. (Binary files - icons, ffmpeg, speech and AI models - are not text; `packaging/fetch_assets.py` downloads ffmpeg and models during the build.)
 
 The live repository is https://github.com/DHARMAdr/Shortsforge (branch `main`). A single combined history lives in `PROJECT.md`.
 
@@ -76,7 +76,7 @@ Always start with: *"Comment every code file in simple beginner English: why eac
 ## 5. Plan of the voice component (from the uploaded plan, reduced to what was built)
 Layers: UI button (`index.html` CSS + `voice.js` state) - controller (`voice.js` hands-free loop) - providers (browser SpeechRecognition live, else MediaRecorder + `/api/voice`) - host adapter (`SF.send` -> `/api/chat`). One state at a time; every start has a stop path; old async results are ignored; turning off releases the microphone tracks. The plan's TypeScript package/adapter split was NOT built as a separate package (the app is plain JS); the boundaries are the same.
 
-## 6. Key code of v0.39 (verbatim from the repo)
+## 6. Key code of v0.40 (verbatim from the repo)
 ### 6.1 `shortsforge/app/voice.py` (speech to text with the accuracy fix)
 ```python
 """
@@ -105,7 +105,7 @@ from ..paths import bundled_model
 
 MAX_AUDIO = 15 * 1024 * 1024            # bytes; several minutes of speech
 _lock = threading.Lock()
-_model = None
+_model = None                         # (kept for old tests; the models now live in _loaded)
 
 # ---------------------------------------------------------------------------------------------------------------
 # v0.38 ACCURACY FIX (why your words came out as gibberish or Indonesian/Chinese)
@@ -179,12 +179,88 @@ def wav_is_silent(data: bytes) -> bool:
     return loud < QUIET
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# v0.40 SPEECH MODEL CHOICE and MY WORDS (Settings > Voice).
+# WHY: "small" is shipped inside the app and works offline, but a bigger model hears more correctly.
+#   small  = shipped with the app, fast, works offline (default)
+#   medium = noticeably more accurate, about 1.5 GB, a little slower
+#   turbo  = "large-v3-turbo": nearly the best accuracy, about 1.6 GB, needs a fairly fast PC
+# HOW: medium/turbo are downloaded ONCE from the internet the first time you pick them (in the background). While the
+#   download runs - or if you are offline - Forge keeps using "small", so voice never stops working.
+# HOW TO IMPROVE: use the graphics card when the NVIDIA libraries are shipped; show a download progress bar.
+# ---------------------------------------------------------------------------------------------------------------
+MODELS = {"small": "small", "medium": "medium", "turbo": "large-v3-turbo"}
+_wanted = "small"                       # what Settings asks for
+_active = "small"                       # what is really loaded now
+_loaded = {}                            # name -> loaded model
+_custom_words = ""                      # your own words, already cleaned
+_fetch = {"state": "ready", "error": "", "name": ""}   # ready | downloading | error (for the Settings line)
+
+
+def clean_words(raw) -> str:
+    """Your own words for the hint: up to 40 short entries (letters, digits, space, ' and -), comma separated."""
+    if isinstance(raw, (list, tuple)):
+        raw = ",".join(str(x) for x in raw)
+    parts = []
+    for piece in str(raw or "").replace("\n", ",").replace(";", ",").split(","):
+        word = "".join(c for c in piece if c.isalnum() or c in " '-").strip()
+        if word and len(word.split()) <= 3 and len(word) <= 30 and word.lower() not in [x.lower() for x in parts]:
+            parts.append(word)
+    return ", ".join(parts[:40])[:400]
+
+
+def hint() -> str:
+    """The hint text for Whisper: the built-in nouns plus your own words."""
+    return HINT if not _custom_words else HINT.rstrip(".") + ", " + _custom_words + "."
+
+
+def configure(model: str = "small", words: str = "") -> None:
+    """Called from the server with the saved Settings. Cheap; safe to call on every request."""
+    global _wanted, _custom_words
+    _wanted = model if model in MODELS else "small"
+    _custom_words = clean_words(words)
+
+
+def status() -> dict:
+    """What the Settings page shows: which model you asked for, which one is working, and the download state."""
+    return {"wanted": _wanted, "active": _active, "state": _fetch["state"], "error": _fetch["error"]}
+
+
+def _make(name: str, local_only: bool):
+    from faster_whisper import WhisperModel
+    source = bundled_model(name) if name == "small" else MODELS[name]
+    return WhisperModel(source, device="cpu", compute_type="int8", local_files_only=local_only and name != "small")
+
+
+def _download(name: str) -> None:
+    """Background job: fetch a bigger model once, then it is used from the next sentence on."""
+    try:
+        _loaded[name] = _make(name, local_only=False)
+        _fetch.update(state="ready", error="", name=name)
+    except Exception as exc:                      # noqa: BLE001  (offline, disk full ...): keep using small
+        _fetch.update(state="error", error=str(exc)[:200], name=name)
+
+
 def _load():
-    global _model
-    if _model is None:
-        from faster_whisper import WhisperModel
-        _model = WhisperModel(bundled_model("small"), device="cpu", compute_type="int8")
-    return _model
+    """The model to use now. Falls back to "small" while a bigger one is missing or downloading."""
+    global _active
+    want = _wanted
+    if want != "small":
+        if want in _loaded:
+            _active = want
+            return _loaded[want]
+        try:
+            _loaded[want] = _make(want, local_only=True)      # already on this PC?
+            _active = want
+            return _loaded[want]
+        except Exception:                                      # noqa: BLE001  (not downloaded yet)
+            if _fetch["state"] != "downloading":
+                _fetch.update(state="downloading", error="", name=want)
+                threading.Thread(target=_download, args=(want,), daemon=True).start()
+    if "small" not in _loaded:
+        _loaded["small"] = _make("small", local_only=False)
+    _active = "small"
+    return _loaded["small"]
 
 
 def _keep(segment) -> bool:
@@ -218,7 +294,7 @@ def transcribe_audio(data: bytes, language: str = "en", partial: bool = False) -
                     language=lang or None, beam_size=1 if partial else 5,
                     best_of=1 if partial else 3,
                     temperature=0.0 if partial else (0.0, 0.2, 0.4),
-                    condition_on_previous_text=False, initial_prompt=HINT,
+                    condition_on_previous_text=False, initial_prompt=hint(),
                     no_speech_threshold=0.5, log_prob_threshold=-1.2, compression_ratio_threshold=2.4)
                 try:
                     segments, info = _load().transcribe(name, **options)
@@ -383,19 +459,14 @@ def transcribe_audio(data: bytes, language: str = "en", partial: bool = False) -
   const hush = () => { if (window.speechSynthesis) speechSynthesis.cancel(); ttsOn = false; ttsEnded = Date.now(); if (vstate === 'speaking') setVState(hands ? 'listening' : 'off'); };
   document.addEventListener('keydown', e => { if (e.key === 'Escape') hush(); });
 
+  // v0.40: the sound handling now comes from the reusable package (static/va.js = packages/voice-assistant, see
+  // tools/sync_voice_package.py): Segmenter cuts sentences, wavFromFrames writes the WAV, Wake is the "Hey Forge" word.
+  // WHY: the same code was written twice (here and in the package). One copy = fewer bugs. TO IMPROVE: move the rest of
+  //      this file (buttons, live typing) into the package controller too.
+  const P = window.SFVoicePkg;
   const L = { ctx: null, node: null, src: null, sink: null, on: false };   // the open microphone
-  const wavOf = (frames, rate) => {                         // many small Float32 pieces -> one 16 bit WAV file
-    let n = 0; frames.forEach(f => { n += f.length; });
-    const pcm = new Int16Array(n); let o = 0;
-    frames.forEach(f => { for (let i = 0; i < f.length; i++) { const x = Math.max(-1, Math.min(1, f[i])); pcm[o++] = x < 0 ? x * 32768 : x * 32767; } });
-    const buf = new ArrayBuffer(44 + pcm.length * 2), v = new DataView(buf);
-    const str = (at, t) => { for (let i = 0; i < t.length; i++) v.setUint8(at + i, t.charCodeAt(i)); };
-    str(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVE'); str(12, 'fmt '); v.setUint32(16, 16, true);
-    v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
-    v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, pcm.length * 2, true);
-    new Int16Array(buf, 44).set(pcm);
-    return new Blob([buf], { type: 'audio/wav' });
-  };
+  const wake = new P.Wake({ enabled: store('sf-wake') === '1' });
+  document.addEventListener('sf:wake-changed', () => { wake.setEnabled(store('sf-wake') === '1'); say(wake.enabled ? 'Wake word ON: say "Hey Forge" first.' : ''); });
   const shrink = (frame, factor) => {                       // 48 kHz -> 16 kHz by averaging (smaller upload, same words)
     if (factor <= 1) return frame;
     const out = new Float32Array(Math.floor(frame.length / factor));
@@ -432,91 +503,74 @@ def transcribe_audio(data: bytes, language: str = "en", partial: bool = False) -
     L.sink = L.ctx.createGain(); L.sink.gain.value = 0;     // the node must be connected to run; gain 0 = you never hear yourself
     L.src.connect(L.node); L.node.connect(L.sink); L.sink.connect(L.ctx.destination);
 
-    // ---- sentence cutting state ----
-    const FRAME = 2048 / rate;                              // seconds per piece
-    const PRE = Math.ceil(0.5 / FRAME);                     // pieces kept from before the voice began
+    // The Segmenter does: room-noise learning, 0.5 s pre-roll, half-duplex while Forge talks, barge-in, 0.8 s cooldown,
+    // and throwing away pieces that are too short or too quiet.
+    const FRAME = 2048 / rate;
+    const seg = new P.Segmenter({ frameSeconds: FRAME, quietEnd: hands ? 1.0 : 1.4 });
     const box = () => target();
-    let pre = [], cap = null, floor = 0.01, onCount = 0, bargeCount = 0, busy = false, lastPartial = 0;
-    const endQuiet = () => (hands ? 1.0 : 1.4);
-    const threshold = () => Math.max(0.015, floor * 3.5);   // "voice" = clearly above the room noise
-    const bargeThreshold = () => Math.max(0.05, floor * 8); // while Forge talks only a LOUD close voice counts
+    const baseOf = () => { const b = box(); return b.value ? b.value.replace(/\s+$/, '') + ' ' : ''; };
+    let base = '', busy = false, lastPartial = 0, open = false, token = 0;
     setVState('listening');
-    say(hands ? 'Mic is ON: just talk. Click it again to turn it off.' : 'Listening... speak now.');
+    say(wake.enabled ? 'Wake word ON: say "Hey Forge", then your command.' : hands ? 'Mic is ON: just talk. Click it again to turn it off.' : 'Listening... speak now.');
 
-    const finish = async (c) => {                           // the sentence ended: send the sound, show and run the words
-      const seconds = c.frames.length * FRAME, voiced = c.voiced * FRAME;
-      if (voiced < 0.35 || c.peak < 0.03) { box().value = c.base.trimEnd(); box().dispatchEvent(new Event('input')); if (!hands) closeMic(), micText('🎤'), say(''); return; }   // too short or too quiet: not speech
+    const idle = (msg) => {                                 // nothing to run: back to listening (or off for a single try)
+      if (msg !== undefined) say(msg);
+      if (vstate === 'processing') setVState(hands ? 'listening' : 'off');
+      if (!hands) { closeMic(); micText('🎤'); }
+    };
+    const give = (text) => {                                // put the words in the box and (usually) send them
+      const input = box();
+      input.value = base + text; input.dispatchEvent(new Event('input'));
+      if (!hands) { closeMic(); micText('🎤'); }
+      if (hands || $('#vSend').checked) { const out = input.value; setTimeout(() => { if (input.value === out) { input.value = ''; SF.send(out); } }, hands ? 150 : 700); } else input.focus();
+      if (vstate === 'processing' && !hands) setVState('off');
+    };
+    const finish = async (e) => {                           // one sentence ended: send its sound, then show and run the words
+      const mine = ++token;
       if (vstate !== 'error') setVState('processing');
       say('Writing down what you said...');
       try {
-        const res = await fetch('/api/voice?lang=' + encodeURIComponent(langCode() || 'auto'), { method: 'POST', headers: { 'X-Token': SF.token }, body: wavOf(c.frames, outRate) });
+        const res = await fetch('/api/voice?lang=' + encodeURIComponent(langCode() || 'auto'), { method: 'POST', headers: { 'X-Token': SF.token }, body: new Blob([P.wavFromFrames(e.frames, outRate)], { type: 'audio/wav' }) });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || res.statusText);
-        const text = (data.text || '').trim();
-        const input = box();
-        if (!text || looksLikeForge(text, c.near) || text.split(/\s+/).join('').length < 2) {   // nothing, or only Forge's own voice
-          input.value = c.base.trimEnd(); input.dispatchEvent(new Event('input'));
-          say(hands ? 'Mic is ON.' : 'I did not catch any words. Try again, a bit closer to the microphone.');
-          if (vstate === 'processing') setVState(hands ? 'listening' : 'off');
-          if (!hands) { closeMic(); micText('🎤'); } return;
-        }
+        const text = (data.text || '').trim(), input = box();
+        input.value = base.trimEnd(); input.dispatchEvent(new Event('input'));          // remove the live guess; the real words follow
+        if (!text || looksLikeForge(text, e.near) || text.split(/\s+/).join('').length < 2) return idle(hands ? 'Mic is ON.' : 'I did not catch any words. Try again, a bit closer to the microphone.');
+        // WAKE WORD: with it ON nothing runs until you said "Hey Forge" (then it stays awake for ~12 s)
+        const w = wake.process(text);
+        if (w.act === 'ignore') return idle('Say "Hey Forge" first.');
+        if (w.act === 'wake') { hush(); idle('Yes? I am listening.'); say('Yes? I am listening.'); return; }
         hush(); say('');
-        input.value = c.base + text; input.dispatchEvent(new Event('input'));
-        if (!hands) { closeMic(); micText('🎤'); }
-        if (hands || $('#vSend').checked) { const out = input.value; setTimeout(() => { if (input.value === out) { input.value = ''; SF.send(out); } }, hands ? 150 : 700); } else input.focus();
-        if (vstate === 'processing' && !hands) setVState('off');
-      } catch (e) {
-        say(e.message); if (vstate === 'processing') setVState(hands ? 'listening' : 'off');
-        if (!hands) { closeMic(); micText('🎤'); }
-      }
+        give(w.text);
+      } catch (err) { idle(err.message); }
     };
-    const partial = async (c) => {                          // quick live words while you are still talking
-      if (busy || c.done || c.voiced * FRAME < 0.6) return;
-      busy = true;
+    const partial = async () => {                           // quick live words while you are still talking
+      const snap = seg.snapshot();
+      if (busy || !snap || snap.voiced < 0.6 || wake.enabled) return;      // (with the wake word ON we do not show guesses)
+      busy = true; const mine = token;
       try {
-        const res = await fetch('/api/voice?partial=1&lang=' + encodeURIComponent(langCode() || 'auto'), { method: 'POST', headers: { 'X-Token': SF.token }, body: wavOf(c.frames.slice(), outRate) });
-        const data = await res.json();
-        const text = (data.text || '').trim();
-        if (!c.done && text && !looksLikeForge(text, c.near)) { box().value = c.base + text; box().dispatchEvent(new Event('input')); }
-      } catch (e) { /* the final pass reports a real problem */ }
+        const res = await fetch('/api/voice?partial=1&lang=' + encodeURIComponent(langCode() || 'auto'), { method: 'POST', headers: { 'X-Token': SF.token }, body: new Blob([P.wavFromFrames(snap.frames, outRate)], { type: 'audio/wav' }) });
+        const text = ((await res.json()).text || '').trim();
+        if (open && mine === token && text && !looksLikeForge(text, snap.near)) { box().value = base + text; box().dispatchEvent(new Event('input')); }
+      } catch (err) { /* the final pass reports a real problem */ }
       busy = false;
     };
 
     L.node.onaudioprocess = ev => {
       if (!L.on) return;
       const raw = ev.inputBuffer.getChannelData(0), frame = shrink(new Float32Array(raw), factor);
-      let sum = 0, peak = 0; for (let i = 0; i < raw.length; i++) { const a = Math.abs(raw[i]); sum += raw[i] * raw[i]; if (a > peak) peak = a; }
-      const level = Math.sqrt(sum / raw.length);
+      let peak = 0; for (let i = 0; i < raw.length; i++) { const a = Math.abs(raw[i]); if (a > peak) peak = a; }
+      const level = P.rms(raw);
       setLevel(Math.min(1, level * 6));                     // the real microphone level drives the button animation
-      const speaking = talking();
-      // room noise estimate: follows quiet moments (only while nothing is being said)
-      if (!cap && !speaking && level < floor * 2.5 + 0.004) floor = floor * 0.95 + level * 0.05; else if (!cap && !speaking) floor = Math.min(0.06, floor + 0.0003);
-      if (!(cap && cap.barged) && (speaking || cooling())) {   // HALF-DUPLEX (a capture that YOU started by interrupting goes on normally): Forge is talking (or just stopped)
-        pre.push(frame); if (pre.length > PRE) pre.shift();   // keep a short memory: if YOU interrupt, your first word is in it
-        if (cap && !cap.barged) { cap = null; }             // a sentence started by the echo is dropped
-        bargeCount = speaking && level > bargeThreshold() ? bargeCount + 1 : 0;
-        if (bargeCount >= 4 && speaking) { const got = pre.slice(-(bargeCount + 9)); pre = []; hush(); ttsEnded = 0; const used = bargeCount; bargeCount = 0; const b = box(); cap = { near: true, frames: got, voiced: used, peak, quiet: 0, base: b.value ? b.value.replace(/\s+$/, '') + ' ' : '', barged: true, done: false }; if (vstate !== 'error') setVState('listening'); }   // YOU interrupted
-        return;
+      seg.quietEnd = hands ? 1.0 : 1.4;
+      seg.setSpeaking(talking());
+      for (const e of seg.push(frame, level, peak)) {
+        if (e.type === 'barge') { hush(); ttsEnded = 0; base = baseOf(); open = true; lastPartial = Date.now(); if (vstate !== 'error') setVState('listening'); }   // YOU interrupted Forge
+        else if (e.type === 'start') { base = baseOf(); open = true; lastPartial = Date.now(); say('Listening...'); }
+        else if (e.type === 'dropped') { open = false; box().value = base.trimEnd(); box().dispatchEvent(new Event('input')); if (!hands) { closeMic(); micText('🎤'); say(''); } }
+        else if (e.type === 'sentence') { open = false; finish(e); }
       }
-      bargeCount = 0;
-      if (!cap) {
-        pre.push(frame); if (pre.length > PRE) pre.shift();
-        onCount = level > threshold() ? onCount + 1 : 0;
-        if (onCount >= 3) {                                 // a voice began (about 0.12 s of clear sound)
-          const b = box();
-          cap = { near: nearTts(), frames: pre.slice(), voiced: onCount, peak, quiet: 0, base: b.value ? b.value.replace(/\s+$/, '') + ' ' : '', done: false };
-          pre = []; onCount = 0; lastPartial = Date.now();
-          say('Listening...');
-        }
-        return;
-      }
-      cap.frames.push(frame); cap.peak = Math.max(cap.peak, peak);
-      if (level > threshold()) { cap.voiced++; cap.quiet = 0; } else cap.quiet += FRAME;
-      if (Date.now() - lastPartial > 1400) { lastPartial = Date.now(); partial(cap); }
-      if (cap.quiet >= endQuiet() || cap.frames.length * FRAME > 30) {
-        const done = cap; done.done = true; cap = null; pre = [];
-        finish(done);
-      }
+      if (open && Date.now() - lastPartial > 1400) { lastPartial = Date.now(); partial(); }
     };
   }
   mics.forEach(m => m.addEventListener('click', () => {
@@ -957,7 +1011,8 @@ drag(splitV, 'v', dy => { topManual = Math.max(MIN_TOP, topStart + dy); tlManual
 
 ### 6.9 v0.39 - the reusable voice package (`packages/voice-assistant`)
 ![Editor split](images/editor_split_v039.png)
-![Voice mock](images/voice_mock_v039.png)
+![Voice mock](images/voice_mock_v040.png)
+![Settings voice box](images/settings_v040.png)
 ```javascript
 // VoiceStateMachine - the ONE place where the voice state changes.
 // WHY: if the button, the microphone and the speaker each set the state themselves, they fight each other
@@ -1065,6 +1120,8 @@ export class Segmenter {
     this.floor = 0.01; this.pre = []; this.cap = null; this.on = 0; this.barge = 0;
     this.speaking = false; this.endedAt = 0;
   }
+  // What is being captured right now (for live partial text). null when no sentence is open.
+  snapshot() { return this.cap ? { frames: this.cap.frames.slice(), voiced: this.cap.voiced * this.frameSeconds, near: this.cap.near } : null; }
   setSpeaking(value) { if (this.speaking && !value) this.endedAt = this.now(); this.speaking = value; }
   cooling() { return this.now() - this.endedAt < this.cooldownMs; }
   nearSpeech() { return this.speaking || this.now() - this.endedAt < 2500; }
@@ -1394,6 +1451,170 @@ export function whisperTranscribe({ token, lang = 'en' }) {
 }
 ```
 
+### 6.11 v0.40 - wake word ("Hey Forge") and the glue between package and app
+```javascript
+// Wake word ("Hey Forge") - pure logic, no browser needed, so `node --test` can check it.
+// WHY: with the mic always ON, a TV or a chat next to you could run commands. With the wake word ON, Forge only
+//      reacts after you say "Hey Forge" (then it stays "awake" for a few seconds, so you can give several commands).
+// HOW: Wake.process(text) looks at ONE finished sentence and answers:
+//        {act:'ignore'}              - not for Forge (no wake word and not awake) -> do nothing
+//        {act:'wake'}                - only the wake phrase was said ("hey forge") -> show/say "Yes?" and wait
+//        {act:'run', text:'...'}     - a command (the wake phrase, if any, is cut off the front)
+//      Speech recognisers write the name in many ways ("for ge", "forage", "4 ge"), so we accept near spellings.
+// TO IMPROVE: let the user choose their own wake phrase in Settings; use a tiny keyword-spotting model instead of
+//             reading the text.
+
+// The names Whisper/Chrome often produce for "forge".
+const NAMES = ['forge', 'forged', 'forges', 'forage', 'forg', 'for ge', 'fourge', '4ge', 'foreg', 'forj', 'porge', 'orge'];
+const GREETS = ['hey', 'hi', 'hello', 'ok', 'okay', 'hay', 'a', 'yo', 'oh'];
+
+const clean = t => String(t || '').toLowerCase().replace(/[^a-z0-9\u0900-\u097f\s]/g, ' ').replace(/\s+/g, ' ').trim();
+
+// If the sentence STARTS with "<greeting> <name>", return the words after it, else null.
+// The greeting is optional only when the name is clearly alone in the first position ("forge, zoom in").
+export function stripWake(text) {
+  const t = clean(text);
+  if (!t) return null;
+  const nameRx = NAMES.map(n => n.replace(/ /g, '\\s?')).join('|');
+  const greetRx = GREETS.join('|');
+  const withGreet = new RegExp('^(?:(?:' + greetRx + ')\\s+)(?:' + nameRx + ')\\b\\s*(.*)$');
+  let m = t.match(withGreet);
+  if (m) return m[1].trim();
+  const bare = new RegExp('^(?:' + nameRx + ')\\b\\s*(.*)$');          // "forge go to clips"
+  m = t.match(bare);
+  if (m) return m[1].trim();
+  return null;
+}
+
+export class Wake {
+  // awakeMs = how long Forge stays awake after the wake phrase or after a command.
+  constructor({ enabled = false, awakeMs = 12000, now = () => Date.now() } = {}) {
+    this.enabled = enabled; this.awakeMs = awakeMs; this.now = now; this.until = 0;
+  }
+  setEnabled(on) { this.enabled = !!on; if (!on) this.until = 0; }
+  awake() { return !this.enabled || this.now() < this.until; }
+  sleep() { this.until = 0; }
+  process(text) {
+    const words = String(text || '').trim();
+    if (!this.enabled) return { act: 'run', text: words };             // wake word OFF: everything runs as before
+    const rest = stripWake(words);
+    if (rest !== null) {
+      this.until = this.now() + this.awakeMs;
+      return rest ? { act: 'run', text: rest } : { act: 'wake' };
+    }
+    if (this.now() < this.until) {                                      // awake: a normal command, stay awake a bit longer
+      this.until = this.now() + this.awakeMs;
+      return { act: 'run', text: words };
+    }
+    return { act: 'ignore' };
+  }
+}
+```
+
+```python
+"""Builds shortsforge/app/static/va.js from packages/voice-assistant/src.
+
+WHY: the app page puts every static/*.js file inside ONE page as a plain <script> (see server.build_page), and a plain
+     script cannot use `import`. So the package (ES modules) is glued into one plain script that sets window.SFVoicePkg.
+HOW: python tools/sync_voice_package.py          (writes the file)
+     python tools/sync_voice_package.py --check  (exit 1 if the file is out of date; a test runs this)
+TO IMPROVE: use a real bundler (esbuild) once the app has a JS build step.
+"""
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "packages" / "voice-assistant" / "src"
+OUT = ROOT / "shortsforge" / "app" / "static" / "va.js"
+# dependency order: a file comes after the files it imports. ui.js / index.js are not needed by the app.
+ORDER = ["states.js", "audio.js", "wake.js", "controller.js", "providers.js"]
+EXPORTS = ["VoiceStateMachine", "VoiceAssistantController", "Segmenter", "rms", "smooth", "wavFromFrames", "words",
+           "looksLikeAssistant", "PcmListener", "BrowserSpeaker", "Wake", "stripWake"]
+
+
+def build() -> str:
+    parts = ["/* va.js - GENERATED by tools/sync_voice_package.py from packages/voice-assistant/src. DO NOT EDIT BY HAND.\n"
+             "   Change the package, then run: python tools/sync_voice_package.py */\n(() => {\n"]
+    for name in ORDER:
+        code = (SRC / name).read_text(encoding="utf-8")
+        code = re.sub(r"^import .*?;\s*$", "", code, flags=re.M)            # drop imports (all files share one scope)
+        code = re.sub(r"^export (?=(?:const|let|function|class|async))", "", code, flags=re.M)
+        code = re.sub(r"^export \{.*?\} from .*?;\s*$", "", code, flags=re.M)
+        parts.append(f"// ---- {name} ----\n{code}\n")
+    parts.append("window.SFVoicePkg = { " + ", ".join(EXPORTS) + " };\n})();\n")
+    return "".join(parts)
+
+
+if __name__ == "__main__":
+    text = build()
+    if "--check" in sys.argv:
+        ok = OUT.exists() and OUT.read_text(encoding="utf-8") == text
+        print("va.js is up to date" if ok else "va.js is OUT OF DATE - run tools/sync_voice_package.py")
+        sys.exit(0 if ok else 1)
+    OUT.write_text(text, encoding="utf-8")
+    print("wrote", OUT, len(text), "bytes")
+```
+
+```python
+"""One command for the build pipeline: starts the real ShortsForge server, runs the voice mock against it, stops the server.
+
+WHY: the GitHub workflow needs ONE command that exits non-zero when the microphone pipeline breaks (browser test in CI).
+HOW: python tools/voice_mock/run_ci.py      (needs: pip install -r requirements-app.txt playwright espeakng-loader pocketsphinx
+                                             and: playwright install --with-deps chromium; ffmpeg on PATH)
+Exit code 0 = every check passed. The server's output is printed when something fails, so the log explains why.
+TO IMPROVE: also run split_probe.py (editor divider drag) and add a screenshot upload on failure.
+"""
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+def main() -> int:
+    work = tempfile.mkdtemp(prefix="sf_ci_")
+    env = dict(os.environ, SHORTSFORGE_SAVE_DIR=os.path.join(work, "save"), HOME=work, USERPROFILE=work)
+    log = open(os.path.join(work, "server.txt"), "w+", encoding="utf-8")
+    srv = subprocess.Popen([sys.executable, "-m", "shortsforge.app.desktop", "--no-open", "--out", os.path.join(work, "out")],
+                           cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+    try:
+        url = None
+        for _ in range(90):                                   # wait up to ~45 s for "http://127.0.0.1:PORT/?t=TOKEN"
+            time.sleep(0.5)
+            log.flush(); log.seek(0)
+            m = re.search(r"http://127\.0\.0\.1:\d+/\?t=\S+", log.read())
+            if m:
+                url = m.group(0)
+                break
+            if srv.poll() is not None:
+                break
+        if not url:
+            print("The server did not start:\n" + Path(log.name).read_text(encoding="utf-8", errors="replace"))
+            return 2
+        print("server is up")
+        code = subprocess.call([sys.executable, str(ROOT / "tools" / "voice_mock" / "voice_mock.py")],
+                               cwd=ROOT, env=dict(os.environ, SF_URL=url))
+        if code != 0:
+            log.flush(); log.seek(0)
+            print("---- server output ----\n" + log.read()[-3000:])
+        return code
+    finally:
+        srv.terminate()
+        try:
+            srv.wait(10)
+        except Exception:
+            srv.kill()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+```
+
 ### 6.10 v0.39 - the mic test tools (`tools/voice_mock/`)
 ```python
 # End-to-end voice mock: REAL speech audio (espeak-ng) goes into the page as the microphone; a grammar recogniser (pocketsphinx)
@@ -1493,12 +1714,22 @@ with sync_playwright() as p:
     pg.evaluate("""()=>{const b=__ac.createBuffer(1,__ac.sampleRate,__ac.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*0.3;const s=__ac.createBufferSource();s.buffer=b;s.connect(__dest);s.start()}""")
     k=len(chats); pg.wait_for_timeout(4000)
     ok('a noise burst did not run anything', len(chats)==k)
+    # 5) v0.40 WAKE WORD: with it ON, nothing runs until "hey forge" was said
+    pg.evaluate("localStorage.setItem('sf-wake','1'); document.dispatchEvent(new CustomEvent('sf:wake-changed'))")
+    k=len(chats); say('zoom in',gap=2.6)
+    ok('wake ON: a command without "hey forge" is ignored', len(chats)==k)
+    say('hey forge',gap=2.6)
+    ok('wake ON: "hey forge" alone runs nothing', len(chats)==k)
+    say('zoom out',gap=3.0)
+    ok('wake ON: the command after "hey forge" runs: %r'%chats[k:], chats[k:]==['zoom out'])
+    pg.evaluate("localStorage.setItem('sf-wake','0'); document.dispatchEvent(new CustomEvent('sf:wake-changed'))")
     pg.screenshot(path=S+'/mock39.png')
     print('chats:',chats); print('voice calls:',[(a,b_) for a,b_,c in voices][:30]); print('errs',errs)
     pg.evaluate("document.querySelector('#mic').click()"); pg.wait_for_timeout(500)
     ok('mic OFF after click', pg.get_attribute('#mic','data-vstate')=='off')
     ok('no page errors', not errs)
 print('RESULT', sum(res),'/',len(res))
+sys.exit(0 if all(res) else 1)   # v0.40: the build pipeline needs a real exit code
 ```
 
 ### 6.6 Windows workflow (gate step with ffmpeg on PATH)
@@ -1521,14 +1752,40 @@ on:
     tags: ["v*"]
 
 jobs:
+  # v0.40 BROWSER TESTS: a real Chromium opens the real app page, real speech audio (espeak-ng) is played into it as the
+  # "microphone", and the page must turn it into commands (half-duplex, echo guard, barge-in, wake word).
+  # WHY: so a voice bug is found on GitHub in minutes, before a 40 minute Windows build is wasted on it.
+  # The Windows build below has `needs: browser-tests`, so it only starts when these pass.
+  # TO IMPROVE: also upload a screenshot when it fails; add the editor divider drag check (tools/voice_mock/split_probe.py).
+  browser-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install the app packages, the browser and the speech tools
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          pip install -r requirements-app.txt playwright espeakng-loader pocketsphinx
+          python -m playwright install --with-deps chromium
+      - name: The reusable voice package (node tests)
+        run: node --test packages/voice-assistant/tests/*.test.js
+      - name: The app copy of the package is up to date
+        run: python tools/sync_voice_package.py --check
+      - name: Microphone test in a real browser (it tries twice, because audio timing on a busy server can flake)
+        run: python tools/voice_mock/run_ci.py || python tools/voice_mock/run_ci.py
+
   build:
+    needs: browser-tests
     runs-on: windows-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
 
@@ -1678,7 +1935,7 @@ jobs:
           Get-FileHash ShortsForge-v${{ steps.ver.outputs.v }}-Windows.zip -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  ShortsForge-v${{ steps.ver.outputs.v }}-Windows.zip" } | Out-File -Encoding ascii SHA256SUMS.txt
           if (Test-Path dist\ShortsForge-v${{ steps.ver.outputs.v }}-Setup.exe) { Get-FileHash dist\ShortsForge-v${{ steps.ver.outputs.v }}-Setup.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  ShortsForge-v${{ steps.ver.outputs.v }}-Setup.exe" } | Out-File -Encoding ascii -Append SHA256SUMS.txt }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ShortsForge-v${{ steps.ver.outputs.v }}-Windows
           path: |
@@ -1686,7 +1943,7 @@ jobs:
             SHA256SUMS.txt
           compression-level: 0
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         continue-on-error: true
         with:
@@ -1696,29 +1953,33 @@ jobs:
           if-no-files-found: ignore
 
       - name: Publish on the Releases page (every build; a release download is a plain file, not a zip of a zip)
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}-build{1}', steps.ver.outputs.v, github.run_number) }}
-          name: ShortsForge v${{ steps.ver.outputs.v }} (build ${{ github.run_number }})
-          prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-          body: |
-            ShortsForge v${{ steps.ver.outputs.v }}. Download the Setup file (installer) or the Windows zip (portable).
-            If Chrome says the file is dangerous: that is because the file is new and not signed. Check it with SHA256SUMS.txt, then
-            click the three dots next to the download and choose Keep. Steps: packaging/SIGNING.md
-          files: |
-            ShortsForge-v${{ steps.ver.outputs.v }}-Windows.zip
-            dist/ShortsForge-v${{ steps.ver.outputs.v }}-Setup.exe
-            SHA256SUMS.txt
+        # v0.40: uses the GitHub CLI that is already on the runner instead of a third-party release action (which ran on old Node).
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.ver.outputs.v }}"
+          $isTag = "${{ github.ref }}".StartsWith("refs/tags/v")
+          $tag = if ($isTag) { "${{ github.ref_name }}" } else { "v$v-build${{ github.run_number }}" }
+          $notes = "ShortsForge v$v. Download the Setup file (installer) or the Windows zip (portable).`nIf Chrome says the file is dangerous: that is because the file is new and not signed. Check it with SHA256SUMS.txt, then click the three dots next to the download and choose Keep. Steps: packaging/SIGNING.md"
+          $files = @("ShortsForge-v$v-Windows.zip", "SHA256SUMS.txt")
+          if (Test-Path "dist\ShortsForge-v$v-Setup.exe") { $files += "dist\ShortsForge-v$v-Setup.exe" }
+          $args = @("release", "create", $tag) + $files + @("--title", "ShortsForge v$v (build ${{ github.run_number }})", "--notes", $notes, "--target", "${{ github.sha }}")
+          if (-not $isTag) { $args += "--prerelease" }
+          gh @args
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
 ```
 
-## 6a. Why v0.39 exists (root causes, in plain words)
+## 6a. Why v0.39 and v0.40 exist (root causes, in plain words)
 1. The speech hint contained commands, so Whisper's inventions from silence were run as commands. Hint is now nouns only, plus a junk filter and a silence check on the PC.
 2. The microphone kept listening while Forge talked. Now listening is paused while Forge speaks (only a clearly louder voice interrupts) and waits 0.8 s after.
 3. A new microphone and recorder per sentence lost the first words. Now one microphone stays open and is cut into sentences with 0.5 s of pre-roll.
 4. The editor divider was blocked by old forcing CSS. Removed; the divider now sets both rows.
 
+4b. v0.40: (1) Settings > Voice has a speech model choice (small built in; medium / turbo are downloaded on first use and small is used until then, so offline always works) and "My words" that are added to the Whisper hint. (2) Wake word: with the box ticked nothing runs until you say "Hey Forge"; Forge then stays awake for 12 s. (3) The app's sound code is now the package: `static/va.js` is generated from `packages/voice-assistant/src` by `tools/sync_voice_package.py`. (4) The workflow has a Linux `browser-tests` job (real Chromium + espeak speech + node tests) that the Windows build waits for; actions are on Node 24 majors and the release is made with the `gh` CLI.
+
 ## 7. Tests
-Run from the repo root: `python -m pytest tests/test_v039.py tests/test_v038.py tests/test_router.py tests/test_v0371_workflow.py -q`. Heavy render tests (`test_core.py`, `test_app.py`) take minutes; run them one file at a time. `tests/test_v038.py` uses a FAKE Whisper model so it needs no download.
+Run from the repo root: `python -m pytest tests/test_v040.py tests/test_v039.py tests/test_v038.py tests/test_router.py tests/test_v0371_workflow.py -q`. Heavy render tests (`test_core.py`, `test_app.py`) take minutes; run them one file at a time. `tests/test_v038.py` uses a FAKE Whisper model so it needs no download.
 Browser mock (Playwright, fake microphone): launch Chromium with `--use-fake-device-for-media-stream --use-fake-ui-for-media-stream`, intercept `**/api/voice*` to return partial then final text, assert `#mic[data-vstate]` goes off -> listening -> off, the box fills while recording, `lang=en-IN` is sent, only one `<video>` plays at a time, and `#activeAISave` stores the provider.
 
 ## 8. Build and release

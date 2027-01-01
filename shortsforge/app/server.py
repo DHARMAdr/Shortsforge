@@ -769,6 +769,10 @@ def make_server(state: AppState, port: int = 0, lan: bool = False) -> ThreadingH
                 if not self._local_only():
                     return
                 return self._json(state.settings.public())
+            if route == "/api/voice/status":                              # v0.40: Settings shows the speech model state
+                cfg = state.settings.data.get("voice", {})
+                voice.configure(cfg.get("model", "small"), cfg.get("words", ""))
+                return self._json(voice.status())
             if route == "/api/memory":
                 return self._json({"notes": state.memory.texts()})
             if route == "/api/lan":
@@ -1357,6 +1361,8 @@ def make_server(state: AppState, port: int = 0, lan: bool = False) -> ThreadingH
                 raise ValueError("The recording is empty or too long.")
             # v0.38: the page says which language you speak (?lang=en-IN) and whether this is the quick live pass (?partial=1)
             query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            cfg = state.settings.data.get("voice", {})                  # v0.40: speech model + my words from Settings
+            voice.configure(cfg.get("model", "small"), cfg.get("words", ""))
             return self._json({"text": voice.transcribe_audio(
                 self.rfile.read(length), language=(query.get("lang") or ["en"])[0],
                 partial=(query.get("partial") or ["0"])[0] == "1")})

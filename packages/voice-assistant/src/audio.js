@@ -44,6 +44,8 @@ export class Segmenter {
     this.floor = 0.01; this.pre = []; this.cap = null; this.on = 0; this.barge = 0;
     this.speaking = false; this.endedAt = 0;
   }
+  // What is being captured right now (for live partial text). null when no sentence is open.
+  snapshot() { return this.cap ? { frames: this.cap.frames.slice(), voiced: this.cap.voiced * this.frameSeconds, near: this.cap.near } : null; }
   setSpeaking(value) { if (this.speaking && !value) this.endedAt = this.now(); this.speaking = value; }
   cooling() { return this.now() - this.endedAt < this.cooldownMs; }
   nearSpeech() { return this.speaking || this.now() - this.endedAt < 2500; }

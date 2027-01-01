@@ -1237,6 +1237,26 @@ becomes one clip (the WASTED clip's 14 s lead-up covers it).
 **Tested:** `tests/test_v039.py` (12), `tests/test_v038.py` updated, node package tests (10), mock with REAL generated speech via a stand-in recogniser (11/11: silence sends nothing, 3 commands in a row, Forge's echo ignored, barge-in, noise ignored), editor divider drag up/down in Chromium.
 **NOT tested:** real Whisper accuracy (model download is blocked here), real WebView2 microphone and speakers (real echo), the real Windows build. `test_router::test_make_without_video_is_friendly` fails in this sandbox on v0.37.1 too (environment). The app's `voice.js` holds the same algorithm inline; it does not import the package yet.
 
+### v0.40.0 (2027-01-01) - speech model choice, my words, wake word, package wired in, browser tests in the build
+You asked me to do the four "improve further" items.
+1. **Speech model + my words** (Settings > Voice). Choose Small (built in), Medium or Turbo. Medium/Turbo are downloaded the first
+   time they are chosen (needs internet) in a background thread; until that finishes Forge keeps using Small, so it always works
+   offline. "My words" (names like Dharma, ValorantClips) are cleaned (max 40 words, letters/digits only) and added to Whisper's
+   hint. The command words stay out of the hint on purpose (that was the v0.39 bug). Files: `voice.py`, `settings.py`, `server.py`
+   (`/api/voice/status`), `index.html`.
+2. **Wake word "Hey Forge"** (tick box in Settings). ON = nothing runs until the phrase is heard; then Forge stays awake 12 s and
+   accepts several commands. Near spellings (forage, for ge...) work. Logic: `packages/voice-assistant/src/wake.js`.
+3. **Package wired in.** `static/va.js` is generated from `packages/voice-assistant/src` (`python tools/sync_voice_package.py`; a
+   test fails if it is out of date). `voice.js` now uses the package's Segmenter, WAV writer and Wake instead of its own copy.
+   Not moved yet: the mic button look, live typing (Chrome SR) and speaking code stay in `voice.js`.
+4. **Build pipeline.** New Linux job `browser-tests` (node tests, sync check, real Chromium + espeak-ng speech through
+   `tools/voice_mock/run_ci.py`); the Windows build `needs` it. Actions moved to Node-24 majors (checkout/setup-python/
+   upload-artifact v6); the release step uses the `gh` CLI instead of a third-party action.
+* Tests: `tests/test_v040.py` (19), node tests 14, voice mock 15/15 with real speech audio (incl. 3 wake-word checks).
+* NOT tested: real Whisper accuracy, the Medium/Turbo download, real microphone/speakers in WebView2, the wake word with
+  Whisper's real spelling of "Forge" (only a stand-in recogniser). The GitHub `browser-tests` job runs for the first time in the build.
+  `test_router::test_make_without_video_is_friendly` still fails in the sandbox (also before this version).
+
 *(Add a new line here every time something changes.)*
 
 ---

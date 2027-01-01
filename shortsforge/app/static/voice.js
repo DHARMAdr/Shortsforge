@@ -138,19 +138,14 @@
   const hush = () => { if (window.speechSynthesis) speechSynthesis.cancel(); ttsOn = false; ttsEnded = Date.now(); if (vstate === 'speaking') setVState(hands ? 'listening' : 'off'); };
   document.addEventListener('keydown', e => { if (e.key === 'Escape') hush(); });
 
+  // v0.40: the sound handling now comes from the reusable package (static/va.js = packages/voice-assistant, see
+  // tools/sync_voice_package.py): Segmenter cuts sentences, wavFromFrames writes the WAV, Wake is the "Hey Forge" word.
+  // WHY: the same code was written twice (here and in the package). One copy = fewer bugs. TO IMPROVE: move the rest of
+  //      this file (buttons, live typing) into the package controller too.
+  const P = window.SFVoicePkg;
   const L = { ctx: null, node: null, src: null, sink: null, on: false };   // the open microphone
-  const wavOf = (frames, rate) => {                         // many small Float32 pieces -> one 16 bit WAV file
-    let n = 0; frames.forEach(f => { n += f.length; });
-    const pcm = new Int16Array(n); let o = 0;
-    frames.forEach(f => { for (let i = 0; i < f.length; i++) { const x = Math.max(-1, Math.min(1, f[i])); pcm[o++] = x < 0 ? x * 32768 : x * 32767; } });
-    const buf = new ArrayBuffer(44 + pcm.length * 2), v = new DataView(buf);
-    const str = (at, t) => { for (let i = 0; i < t.length; i++) v.setUint8(at + i, t.charCodeAt(i)); };
-    str(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVE'); str(12, 'fmt '); v.setUint32(16, 16, true);
-    v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
-    v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, pcm.length * 2, true);
-    new Int16Array(buf, 44).set(pcm);
-    return new Blob([buf], { type: 'audio/wav' });
-  };
+  const wake = new P.Wake({ enabled: store('sf-wake') === '1' });
+  document.addEventListener('sf:wake-changed', () => { wake.setEnabled(store('sf-wake') === '1'); say(wake.enabled ? 'Wake word ON: say "Hey Forge" first.' : ''); });
   const shrink = (frame, factor) => {                       // 48 kHz -> 16 kHz by averaging (smaller upload, same words)
     if (factor <= 1) return frame;
     const out = new Float32Array(Math.floor(frame.length / factor));
@@ -187,91 +182,74 @@
     L.sink = L.ctx.createGain(); L.sink.gain.value = 0;     // the node must be connected to run; gain 0 = you never hear yourself
     L.src.connect(L.node); L.node.connect(L.sink); L.sink.connect(L.ctx.destination);
 
-    // ---- sentence cutting state ----
-    const FRAME = 2048 / rate;                              // seconds per piece
-    const PRE = Math.ceil(0.5 / FRAME);                     // pieces kept from before the voice began
+    // The Segmenter does: room-noise learning, 0.5 s pre-roll, half-duplex while Forge talks, barge-in, 0.8 s cooldown,
+    // and throwing away pieces that are too short or too quiet.
+    const FRAME = 2048 / rate;
+    const seg = new P.Segmenter({ frameSeconds: FRAME, quietEnd: hands ? 1.0 : 1.4 });
     const box = () => target();
-    let pre = [], cap = null, floor = 0.01, onCount = 0, bargeCount = 0, busy = false, lastPartial = 0;
-    const endQuiet = () => (hands ? 1.0 : 1.4);
-    const threshold = () => Math.max(0.015, floor * 3.5);   // "voice" = clearly above the room noise
-    const bargeThreshold = () => Math.max(0.05, floor * 8); // while Forge talks only a LOUD close voice counts
+    const baseOf = () => { const b = box(); return b.value ? b.value.replace(/\s+$/, '') + ' ' : ''; };
+    let base = '', busy = false, lastPartial = 0, open = false, token = 0;
     setVState('listening');
-    say(hands ? 'Mic is ON: just talk. Click it again to turn it off.' : 'Listening... speak now.');
+    say(wake.enabled ? 'Wake word ON: say "Hey Forge", then your command.' : hands ? 'Mic is ON: just talk. Click it again to turn it off.' : 'Listening... speak now.');
 
-    const finish = async (c) => {                           // the sentence ended: send the sound, show and run the words
-      const seconds = c.frames.length * FRAME, voiced = c.voiced * FRAME;
-      if (voiced < 0.35 || c.peak < 0.03) { box().value = c.base.trimEnd(); box().dispatchEvent(new Event('input')); if (!hands) closeMic(), micText('🎤'), say(''); return; }   // too short or too quiet: not speech
+    const idle = (msg) => {                                 // nothing to run: back to listening (or off for a single try)
+      if (msg !== undefined) say(msg);
+      if (vstate === 'processing') setVState(hands ? 'listening' : 'off');
+      if (!hands) { closeMic(); micText('🎤'); }
+    };
+    const give = (text) => {                                // put the words in the box and (usually) send them
+      const input = box();
+      input.value = base + text; input.dispatchEvent(new Event('input'));
+      if (!hands) { closeMic(); micText('🎤'); }
+      if (hands || $('#vSend').checked) { const out = input.value; setTimeout(() => { if (input.value === out) { input.value = ''; SF.send(out); } }, hands ? 150 : 700); } else input.focus();
+      if (vstate === 'processing' && !hands) setVState('off');
+    };
+    const finish = async (e) => {                           // one sentence ended: send its sound, then show and run the words
+      const mine = ++token;
       if (vstate !== 'error') setVState('processing');
       say('Writing down what you said...');
       try {
-        const res = await fetch('/api/voice?lang=' + encodeURIComponent(langCode() || 'auto'), { method: 'POST', headers: { 'X-Token': SF.token }, body: wavOf(c.frames, outRate) });
+        const res = await fetch('/api/voice?lang=' + encodeURIComponent(langCode() || 'auto'), { method: 'POST', headers: { 'X-Token': SF.token }, body: new Blob([P.wavFromFrames(e.frames, outRate)], { type: 'audio/wav' }) });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || res.statusText);
-        const text = (data.text || '').trim();
-        const input = box();
-        if (!text || looksLikeForge(text, c.near) || text.split(/\s+/).join('').length < 2) {   // nothing, or only Forge's own voice
-          input.value = c.base.trimEnd(); input.dispatchEvent(new Event('input'));
-          say(hands ? 'Mic is ON.' : 'I did not catch any words. Try again, a bit closer to the microphone.');
-          if (vstate === 'processing') setVState(hands ? 'listening' : 'off');
-          if (!hands) { closeMic(); micText('🎤'); } return;
-        }
+        const text = (data.text || '').trim(), input = box();
+        input.value = base.trimEnd(); input.dispatchEvent(new Event('input'));          // remove the live guess; the real words follow
+        if (!text || looksLikeForge(text, e.near) || text.split(/\s+/).join('').length < 2) return idle(hands ? 'Mic is ON.' : 'I did not catch any words. Try again, a bit closer to the microphone.');
+        // WAKE WORD: with it ON nothing runs until you said "Hey Forge" (then it stays awake for ~12 s)
+        const w = wake.process(text);
+        if (w.act === 'ignore') return idle('Say "Hey Forge" first.');
+        if (w.act === 'wake') { hush(); idle('Yes? I am listening.'); say('Yes? I am listening.'); return; }
         hush(); say('');
-        input.value = c.base + text; input.dispatchEvent(new Event('input'));
-        if (!hands) { closeMic(); micText('🎤'); }
-        if (hands || $('#vSend').checked) { const out = input.value; setTimeout(() => { if (input.value === out) { input.value = ''; SF.send(out); } }, hands ? 150 : 700); } else input.focus();
-        if (vstate === 'processing' && !hands) setVState('off');
-      } catch (e) {
-        say(e.message); if (vstate === 'processing') setVState(hands ? 'listening' : 'off');
-        if (!hands) { closeMic(); micText('🎤'); }
-      }
+        give(w.text);
+      } catch (err) { idle(err.message); }
     };
-    const partial = async (c) => {                          // quick live words while you are still talking
-      if (busy || c.done || c.voiced * FRAME < 0.6) return;
-      busy = true;
+    const partial = async () => {                           // quick live words while you are still talking
+      const snap = seg.snapshot();
+      if (busy || !snap || snap.voiced < 0.6 || wake.enabled) return;      // (with the wake word ON we do not show guesses)
+      busy = true; const mine = token;
       try {
-        const res = await fetch('/api/voice?partial=1&lang=' + encodeURIComponent(langCode() || 'auto'), { method: 'POST', headers: { 'X-Token': SF.token }, body: wavOf(c.frames.slice(), outRate) });
-        const data = await res.json();
-        const text = (data.text || '').trim();
-        if (!c.done && text && !looksLikeForge(text, c.near)) { box().value = c.base + text; box().dispatchEvent(new Event('input')); }
-      } catch (e) { /* the final pass reports a real problem */ }
+        const res = await fetch('/api/voice?partial=1&lang=' + encodeURIComponent(langCode() || 'auto'), { method: 'POST', headers: { 'X-Token': SF.token }, body: new Blob([P.wavFromFrames(snap.frames, outRate)], { type: 'audio/wav' }) });
+        const text = ((await res.json()).text || '').trim();
+        if (open && mine === token && text && !looksLikeForge(text, snap.near)) { box().value = base + text; box().dispatchEvent(new Event('input')); }
+      } catch (err) { /* the final pass reports a real problem */ }
       busy = false;
     };
 
     L.node.onaudioprocess = ev => {
       if (!L.on) return;
       const raw = ev.inputBuffer.getChannelData(0), frame = shrink(new Float32Array(raw), factor);
-      let sum = 0, peak = 0; for (let i = 0; i < raw.length; i++) { const a = Math.abs(raw[i]); sum += raw[i] * raw[i]; if (a > peak) peak = a; }
-      const level = Math.sqrt(sum / raw.length);
+      let peak = 0; for (let i = 0; i < raw.length; i++) { const a = Math.abs(raw[i]); if (a > peak) peak = a; }
+      const level = P.rms(raw);
       setLevel(Math.min(1, level * 6));                     // the real microphone level drives the button animation
-      const speaking = talking();
-      // room noise estimate: follows quiet moments (only while nothing is being said)
-      if (!cap && !speaking && level < floor * 2.5 + 0.004) floor = floor * 0.95 + level * 0.05; else if (!cap && !speaking) floor = Math.min(0.06, floor + 0.0003);
-      if (!(cap && cap.barged) && (speaking || cooling())) {   // HALF-DUPLEX (a capture that YOU started by interrupting goes on normally): Forge is talking (or just stopped)
-        pre.push(frame); if (pre.length > PRE) pre.shift();   // keep a short memory: if YOU interrupt, your first word is in it
-        if (cap && !cap.barged) { cap = null; }             // a sentence started by the echo is dropped
-        bargeCount = speaking && level > bargeThreshold() ? bargeCount + 1 : 0;
-        if (bargeCount >= 4 && speaking) { const got = pre.slice(-(bargeCount + 9)); pre = []; hush(); ttsEnded = 0; const used = bargeCount; bargeCount = 0; const b = box(); cap = { near: true, frames: got, voiced: used, peak, quiet: 0, base: b.value ? b.value.replace(/\s+$/, '') + ' ' : '', barged: true, done: false }; if (vstate !== 'error') setVState('listening'); }   // YOU interrupted
-        return;
+      seg.quietEnd = hands ? 1.0 : 1.4;
+      seg.setSpeaking(talking());
+      for (const e of seg.push(frame, level, peak)) {
+        if (e.type === 'barge') { hush(); ttsEnded = 0; base = baseOf(); open = true; lastPartial = Date.now(); if (vstate !== 'error') setVState('listening'); }   // YOU interrupted Forge
+        else if (e.type === 'start') { base = baseOf(); open = true; lastPartial = Date.now(); say('Listening...'); }
+        else if (e.type === 'dropped') { open = false; box().value = base.trimEnd(); box().dispatchEvent(new Event('input')); if (!hands) { closeMic(); micText('🎤'); say(''); } }
+        else if (e.type === 'sentence') { open = false; finish(e); }
       }
-      bargeCount = 0;
-      if (!cap) {
-        pre.push(frame); if (pre.length > PRE) pre.shift();
-        onCount = level > threshold() ? onCount + 1 : 0;
-        if (onCount >= 3) {                                 // a voice began (about 0.12 s of clear sound)
-          const b = box();
-          cap = { near: nearTts(), frames: pre.slice(), voiced: onCount, peak, quiet: 0, base: b.value ? b.value.replace(/\s+$/, '') + ' ' : '', done: false };
-          pre = []; onCount = 0; lastPartial = Date.now();
-          say('Listening...');
-        }
-        return;
-      }
-      cap.frames.push(frame); cap.peak = Math.max(cap.peak, peak);
-      if (level > threshold()) { cap.voiced++; cap.quiet = 0; } else cap.quiet += FRAME;
-      if (Date.now() - lastPartial > 1400) { lastPartial = Date.now(); partial(cap); }
-      if (cap.quiet >= endQuiet() || cap.frames.length * FRAME > 30) {
-        const done = cap; done.done = true; cap = null; pre = [];
-        finish(done);
-      }
+      if (open && Date.now() - lastPartial > 1400) { lastPartial = Date.now(); partial(); }
     };
   }
   mics.forEach(m => m.addEventListener('click', () => {

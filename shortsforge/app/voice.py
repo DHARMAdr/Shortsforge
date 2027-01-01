@@ -24,7 +24,7 @@ from ..paths import bundled_model
 
 MAX_AUDIO = 15 * 1024 * 1024            # bytes; several minutes of speech
 _lock = threading.Lock()
-_model = None
+_model = None                         # (kept for old tests; the models now live in _loaded)
 
 # ---------------------------------------------------------------------------------------------------------------
 # v0.38 ACCURACY FIX (why your words came out as gibberish or Indonesian/Chinese)
@@ -98,12 +98,88 @@ def wav_is_silent(data: bytes) -> bool:
     return loud < QUIET
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# v0.40 SPEECH MODEL CHOICE and MY WORDS (Settings > Voice).
+# WHY: "small" is shipped inside the app and works offline, but a bigger model hears more correctly.
+#   small  = shipped with the app, fast, works offline (default)
+#   medium = noticeably more accurate, about 1.5 GB, a little slower
+#   turbo  = "large-v3-turbo": nearly the best accuracy, about 1.6 GB, needs a fairly fast PC
+# HOW: medium/turbo are downloaded ONCE from the internet the first time you pick them (in the background). While the
+#   download runs - or if you are offline - Forge keeps using "small", so voice never stops working.
+# HOW TO IMPROVE: use the graphics card when the NVIDIA libraries are shipped; show a download progress bar.
+# ---------------------------------------------------------------------------------------------------------------
+MODELS = {"small": "small", "medium": "medium", "turbo": "large-v3-turbo"}
+_wanted = "small"                       # what Settings asks for
+_active = "small"                       # what is really loaded now
+_loaded = {}                            # name -> loaded model
+_custom_words = ""                      # your own words, already cleaned
+_fetch = {"state": "ready", "error": "", "name": ""}   # ready | downloading | error (for the Settings line)
+
+
+def clean_words(raw) -> str:
+    """Your own words for the hint: up to 40 short entries (letters, digits, space, ' and -), comma separated."""
+    if isinstance(raw, (list, tuple)):
+        raw = ",".join(str(x) for x in raw)
+    parts = []
+    for piece in str(raw or "").replace("\n", ",").replace(";", ",").split(","):
+        word = "".join(c for c in piece if c.isalnum() or c in " '-").strip()
+        if word and len(word.split()) <= 3 and len(word) <= 30 and word.lower() not in [x.lower() for x in parts]:
+            parts.append(word)
+    return ", ".join(parts[:40])[:400]
+
+
+def hint() -> str:
+    """The hint text for Whisper: the built-in nouns plus your own words."""
+    return HINT if not _custom_words else HINT.rstrip(".") + ", " + _custom_words + "."
+
+
+def configure(model: str = "small", words: str = "") -> None:
+    """Called from the server with the saved Settings. Cheap; safe to call on every request."""
+    global _wanted, _custom_words
+    _wanted = model if model in MODELS else "small"
+    _custom_words = clean_words(words)
+
+
+def status() -> dict:
+    """What the Settings page shows: which model you asked for, which one is working, and the download state."""
+    return {"wanted": _wanted, "active": _active, "state": _fetch["state"], "error": _fetch["error"]}
+
+
+def _make(name: str, local_only: bool):
+    from faster_whisper import WhisperModel
+    source = bundled_model(name) if name == "small" else MODELS[name]
+    return WhisperModel(source, device="cpu", compute_type="int8", local_files_only=local_only and name != "small")
+
+
+def _download(name: str) -> None:
+    """Background job: fetch a bigger model once, then it is used from the next sentence on."""
+    try:
+        _loaded[name] = _make(name, local_only=False)
+        _fetch.update(state="ready", error="", name=name)
+    except Exception as exc:                      # noqa: BLE001  (offline, disk full ...): keep using small
+        _fetch.update(state="error", error=str(exc)[:200], name=name)
+
+
 def _load():
-    global _model
-    if _model is None:
-        from faster_whisper import WhisperModel
-        _model = WhisperModel(bundled_model("small"), device="cpu", compute_type="int8")
-    return _model
+    """The model to use now. Falls back to "small" while a bigger one is missing or downloading."""
+    global _active
+    want = _wanted
+    if want != "small":
+        if want in _loaded:
+            _active = want
+            return _loaded[want]
+        try:
+            _loaded[want] = _make(want, local_only=True)      # already on this PC?
+            _active = want
+            return _loaded[want]
+        except Exception:                                      # noqa: BLE001  (not downloaded yet)
+            if _fetch["state"] != "downloading":
+                _fetch.update(state="downloading", error="", name=want)
+                threading.Thread(target=_download, args=(want,), daemon=True).start()
+    if "small" not in _loaded:
+        _loaded["small"] = _make("small", local_only=False)
+    _active = "small"
+    return _loaded["small"]
 
 
 def _keep(segment) -> bool:
@@ -137,7 +213,7 @@ def transcribe_audio(data: bytes, language: str = "en", partial: bool = False) -
                     language=lang or None, beam_size=1 if partial else 5,
                     best_of=1 if partial else 3,
                     temperature=0.0 if partial else (0.0, 0.2, 0.4),
-                    condition_on_previous_text=False, initial_prompt=HINT,
+                    condition_on_previous_text=False, initial_prompt=hint(),
                     no_speech_threshold=0.5, log_prob_threshold=-1.2, compression_ratio_threshold=2.4)
                 try:
                     segments, info = _load().transcribe(name, **options)
