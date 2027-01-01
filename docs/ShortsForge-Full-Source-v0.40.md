@@ -492,6 +492,8 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Self-test failed" }
 
       - name: Test voice typing for real (Windows speaks a sentence, the packed app writes it down)
+        # v0.40: a time limit and a visible log. Once this step hung for 5 hours with no message; now it stops after 10 minutes and says why.
+        timeout-minutes: 10
         run: |
           Add-Type -AssemblyName System.Speech
           $wav = "$env:RUNNER_TEMP\voice.wav"
@@ -499,7 +501,17 @@ jobs:
           $s.SetOutputToWaveFile($wav)
           $s.Speak("Please make five shorts from my last video")
           $s.Dispose()
-          $p = Start-Process -FilePath "dist\ShortsForge\ShortsForge.exe" -ArgumentList "--voicetest",$wav -Wait -PassThru
+          Write-Host "wav size: $((Get-Item $wav).Length) bytes"
+          $info = New-Object System.Diagnostics.ProcessStartInfo
+          $info.FileName = (Resolve-Path "dist\ShortsForge\ShortsForge.exe").Path
+          $info.Arguments = "--voicetest `"$wav`""
+          $info.UseShellExecute = $false
+          $p = [System.Diagnostics.Process]::Start($info)
+          if (-not $p.WaitForExit(420000)) {
+            $p.Kill()
+            if (Test-Path "$env:USERPROFILE\Documents\ShortsForge\app.log") { Get-Content "$env:USERPROFILE\Documents\ShortsForge\app.log" -Tail 40 }
+            throw "Voice test did not finish in 7 minutes"
+          }
           if ($p.ExitCode -ne 0) { Get-Content "$env:USERPROFILE\Documents\ShortsForge\app.log"; throw "Voice test failed" }
           $text = Get-Content "$env:USERPROFILE\Documents\ShortsForge\voice.txt" -Raw
           Write-Host "Heard: $text"
@@ -4559,6 +4571,9 @@ if __name__ == "__main__":
 #   segno                   = draws the QR code for "use it from your phone"
 numpy>=1.24
 faster-whisper>=1.0.0
+# v0.40.1: av 19 broke faster-whisper 1.2.1 ("open() got an unexpected keyword argument 'metadata_errors'"), so speech
+# typing failed in the Windows build. av 18 works (it is what v0.39 was built with). Raise this only after testing a newer av.
+av>=14,<19
 yt-dlp>=2024.1.1
 opencv-python-headless>=4.8,<5
 pywebview>=5.0
@@ -40608,7 +40623,7 @@ class ReleaseFilesTests(unittest.TestCase):
 
     def test_checksums_release_and_optional_signing(self):
         self.assertIn("SHA256SUMS.txt", self.wf)
-        self.assertIn("softprops/action-gh-release", self.wf)
+        self.assertIn("gh @args", self.wf)   # v0.40: the release is made with the gh CLI (no third-party action)
         self.assertNotIn("if: startsWith(github.ref, 'refs/tags/v')\n        uses: softprops", self.wf)   # release on every build
         self.assertIn("SIGN_PFX_BASE64", self.wf)
         self.assertTrue((ROOT / "packaging/SIGNING.md").exists())
@@ -42334,6 +42349,12 @@ class BuildPipeline(unittest.TestCase):
             self.skipTest("PyYAML is not installed")
         d = yaml.safe_load(read(".github", "workflows", "build-windows.yml"))
         self.assertEqual(set(d["jobs"]), {"browser-tests", "build"})
+
+
+class SpeechDecoderPin(unittest.TestCase):
+    def test_av_is_pinned_below_19(self):
+        # av 19 made faster-whisper fail with 'metadata_errors' in the v0.40 Windows build
+        self.assertRegex(read("requirements-app.txt"), r"(?m)^av>=\d+,<19\s*$")
 
 
 class WakeWordSettings(unittest.TestCase):

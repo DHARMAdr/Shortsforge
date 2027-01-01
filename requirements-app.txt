@@ -9,6 +9,9 @@
 #   segno                   = draws the QR code for "use it from your phone"
 numpy>=1.24
 faster-whisper>=1.0.0
+# v0.40.1: av 19 broke faster-whisper 1.2.1 ("open() got an unexpected keyword argument 'metadata_errors'"), so speech
+# typing failed in the Windows build. av 18 works (it is what v0.39 was built with). Raise this only after testing a newer av.
+av>=14,<19
 yt-dlp>=2024.1.1
 opencv-python-headless>=4.8,<5
 pywebview>=5.0

@@ -1833,6 +1833,8 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Self-test failed" }
 
       - name: Test voice typing for real (Windows speaks a sentence, the packed app writes it down)
+        # v0.40: a time limit and a visible log. Once this step hung for 5 hours with no message; now it stops after 10 minutes and says why.
+        timeout-minutes: 10
         run: |
           Add-Type -AssemblyName System.Speech
           $wav = "$env:RUNNER_TEMP\voice.wav"
@@ -1840,7 +1842,17 @@ jobs:
           $s.SetOutputToWaveFile($wav)
           $s.Speak("Please make five shorts from my last video")
           $s.Dispose()
-          $p = Start-Process -FilePath "dist\ShortsForge\ShortsForge.exe" -ArgumentList "--voicetest",$wav -Wait -PassThru
+          Write-Host "wav size: $((Get-Item $wav).Length) bytes"
+          $info = New-Object System.Diagnostics.ProcessStartInfo
+          $info.FileName = (Resolve-Path "dist\ShortsForge\ShortsForge.exe").Path
+          $info.Arguments = "--voicetest `"$wav`""
+          $info.UseShellExecute = $false
+          $p = [System.Diagnostics.Process]::Start($info)
+          if (-not $p.WaitForExit(420000)) {
+            $p.Kill()
+            if (Test-Path "$env:USERPROFILE\Documents\ShortsForge\app.log") { Get-Content "$env:USERPROFILE\Documents\ShortsForge\app.log" -Tail 40 }
+            throw "Voice test did not finish in 7 minutes"
+          }
           if ($p.ExitCode -ne 0) { Get-Content "$env:USERPROFILE\Documents\ShortsForge\app.log"; throw "Voice test failed" }
           $text = Get-Content "$env:USERPROFILE\Documents\ShortsForge\voice.txt" -Raw
           Write-Host "Heard: $text"

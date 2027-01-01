@@ -164,6 +164,12 @@ class BuildPipeline(unittest.TestCase):
         self.assertEqual(set(d["jobs"]), {"browser-tests", "build"})
 
 
+class SpeechDecoderPin(unittest.TestCase):
+    def test_av_is_pinned_below_19(self):
+        # av 19 made faster-whisper fail with 'metadata_errors' in the v0.40 Windows build
+        self.assertRegex(read("requirements-app.txt"), r"(?m)^av>=\d+,<19\s*$")
+
+
 class WakeWordSettings(unittest.TestCase):
     def test_wake_checkbox_and_event(self):
         html = read("shortsforge", "app", "static", "index.html")
