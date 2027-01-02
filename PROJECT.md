@@ -1260,6 +1260,9 @@ You asked me to do the four "improve further" items.
   Whisper's real spelling of "Forge" (only a stand-in recogniser). The GitHub `browser-tests` job runs for the first time in the build.
   `test_router::test_make_without_video_is_friendly` still fails in the sandbox (also before this version).
 
+### v0.41.1 (2027-01-02) - build fix
+- The v0.41.0 Windows build stopped at the "Forge must work" step. Cause: the new file `fastasr.py` was not in `APP_MODULES` (the list of app files the self-check and `test_selftest_checks_every_app_file` compare against). Fix: added "fastasr" to `APP_MODULES` in desktop.py. Lesson: every new app .py file must be added to that list.
+
 ### v0.41.0 (2027-01-02) - FAST speech engine (tinyasr) as an option next to Whisper
 You asked me to check https://github.com/DHARMAdr/tinyasr and use it to make voice-to-text faster.
 * What it is: a small offline speech engine in Rust (30-43 MB per model, 75 languages, Apache-2.0). From its own benchmark (word error
