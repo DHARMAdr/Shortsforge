@@ -4941,7 +4941,7 @@ HOW TO IMPROVE:
 """
 
 # A version number so you always know which build you are running.
-__version__ = "0.41.0"
+__version__ = "0.41.1"
 ````
 
 ### FILE: shortsforge/__main__.py
@@ -7187,7 +7187,7 @@ def _redirect_streams(log_path) -> None:
             sys.stderr = handle
 
 
-APP_MODULES = ("assistant", "commandbook", "companion", "edits", "editortools", "findapi", "fuzzy", "jobs", "lan", "library",
+APP_MODULES = ("assistant", "commandbook", "companion", "edits", "editortools", "fastasr", "findapi", "fuzzy", "jobs", "lan", "library",
                "localai", "memory", "personas", "posttext", "prefs", "report", "retrieval", "router", "router_editor",
                "server", "settings", "skills", "strips", "uiwords", "voice", "websearch", "appicon", "winfix", "winmodes")
 
