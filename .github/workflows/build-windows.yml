@@ -38,6 +38,10 @@ jobs:
         run: node --test packages/voice-assistant/tests/*.test.js
       - name: The app copy of the package is up to date
         run: python tools/sync_voice_package.py --check
+      - name: Fast speech engine (tinyasr) builds and understands a spoken sentence
+        run: |
+          python packaging/build_tinyasr.py
+          python -m unittest tests.test_v041 -v
       - name: Microphone test in a real browser (it tries twice, because audio timing on a busy server can flake)
         run: python tools/voice_mock/run_ci.py || python tools/voice_mock/run_ci.py
 
@@ -66,6 +70,9 @@ jobs:
       - name: Download ffmpeg, the speech model and the AI engine
         run: python packaging/fetch_assets.py --model small
 
+      - name: Build the fast speech engine (tinyasr; Rust is on the runner; stops the build if it fails)
+        run: python packaging/build_tinyasr.py
+
       - name: Forge must work (STOPS the build if a file does not load or typed commands fail)
         run: |
           # v0.37.1 FIX: the tests need ffmpeg/ffprobe, which fetch_assets.py just downloaded into packaging\assets\bin.
@@ -89,6 +96,7 @@ jobs:
           Copy-Item packaging\assets\bin dist\ShortsForge\bin -Recurse
           Copy-Item packaging\assets\llama dist\ShortsForge\llama -Recurse
           if (Test-Path packaging\assets\models) { Copy-Item packaging\assets\models dist\ShortsForge\models -Recurse }
+          Copy-Item packaging\assets\tinyasr dist\ShortsForge\tinyasr -Recurse      # v0.41: the fast speech engine
 
       - name: Self-test the packed app (fails the build if something is missing inside it)
         run: |
@@ -121,6 +129,23 @@ jobs:
           $text = Get-Content "$env:USERPROFILE\Documents\ShortsForge\voice.txt" -Raw
           Write-Host "Heard: $text"
           if ($text -notmatch "(?i)short") { throw "Voice test did not hear the sentence" }
+
+      - name: Test the FAST speech engine for real (packed app, Windows voice, no fallback to Whisper)
+        timeout-minutes: 10
+        run: |
+          $wav = "$env:RUNNER_TEMP\voice.wav"
+          $env:SF_FASTTEST = "1"
+          $info = New-Object System.Diagnostics.ProcessStartInfo
+          $info.FileName = (Resolve-Path "dist\ShortsForge\ShortsForge.exe").Path
+          $info.Arguments = "--voicetest `"$wav`""
+          $info.UseShellExecute = $false
+          $p = [System.Diagnostics.Process]::Start($info)
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "Fast engine test did not finish in 5 minutes" }
+          if ($p.ExitCode -ne 0) { Get-Content "$env:USERPROFILE\Documents\ShortsForge\app.log" -Tail 40; throw "Fast engine test failed" }
+          $text = Get-Content "$env:USERPROFILE\Documents\ShortsForge\voice.txt" -Raw
+          Write-Host "Fast engine heard: $text"
+          if ($text -notmatch "(?i)video|five|make") { throw "Fast engine did not hear the sentence" }
+          Remove-Item Env:SF_FASTTEST
 
       - name: Real window check (opens a real Windows window and presses the window buttons; information, does not stop the build)
         continue-on-error: true

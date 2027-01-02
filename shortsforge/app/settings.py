@@ -36,7 +36,7 @@ DEFAULTS = {
     "builtin": {"model": "qwen3.5-9b"},    # which downloaded model to use
     "web": {"enabled": False, "api_key": ""},   # web search is OFF until you switch it on
     "video_folders": [],                   # extra folders where your recordings are
-    "voice": {"model": "small", "words": ""},   # v0.40: speech model (small | medium | turbo) and your own words
+    "voice": {"model": "small", "words": "", "engine": "whisper"},   # v0.40: speech model (small | medium | turbo) and your own words
 }
 MASK = "•"                            # the dot character used to hide keys
 
@@ -109,6 +109,8 @@ class Settings:
                 clean["voice"] = {}
                 if "model" in block:
                     clean["voice"]["model"] = block["model"] if block["model"] in ("small", "medium", "turbo") else "small"
+                if "engine" in block:                    # v0.41: whisper (default) or fast (tinyasr)
+                    clean["voice"]["engine"] = "fast" if block["engine"] == "fast" else "whisper"
                 if "words" in block:
                     from . import voice as _voice
                     clean["voice"]["words"] = _voice.clean_words(block["words"])

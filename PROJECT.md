@@ -1260,6 +1260,24 @@ You asked me to do the four "improve further" items.
   Whisper's real spelling of "Forge" (only a stand-in recogniser). The GitHub `browser-tests` job runs for the first time in the build.
   `test_router::test_make_without_video_is_friendly` still fails in the sandbox (also before this version).
 
+### v0.41.0 (2027-01-02) - FAST speech engine (tinyasr) as an option next to Whisper
+You asked me to check https://github.com/DHARMAdr/tinyasr and use it to make voice-to-text faster.
+* What it is: a small offline speech engine in Rust (30-43 MB per model, 75 languages, Apache-2.0). From its own benchmark (word error
+  rate, lower = better): English FLEURS tinyasr 7.8 vs Whisper small 6.7 / turbo 4.7 / large-v3 4.1; Hindi FLEURS tinyasr 10.4 vs Whisper
+  small 67.6 / large-v3 27.5. So: NOT better than Whisper for English, MUCH better for Hindi/Indian languages, and much smaller/faster.
+* Settings > Voice > "Speech engine": Whisper (default) or Fast. With Fast, English/Spanish/Italian/Portuguese use `en-es-it-pt.tzf`
+  and Hindi/Marathi/Urdu use `hi-mr-ur.tzf`. Any problem (library missing, other language, not a WAV) falls back to Whisper.
+  "My words" are passed to it as context. Code: `shortsforge/app/fastasr.py` (ctypes), `voice.py`, `settings.py`, `server.py`, `index.html`.
+* Build: `packaging/build_tinyasr.py` fetches ONLY the needed files of a pinned upstream commit, adds `cdylib` to its Cargo.toml (upstream
+  builds only a static lib), builds `tinyasr.dll` with Rust (on the GitHub runner) and unpacks the models into `tinyasr/` next to the app.
+  The workflow builds it, tests it on Linux (`tests/test_v041.py`, real library + real spoken sentence) and on Windows
+  (`SF_FASTTEST=1 ShortsForge.exe --voicetest`, Windows' own voice, no Whisper fall-back).
+* Tested here: library builds (16-27 s), an espeak sentence "Please make five shorts from my last video" came back exactly, ~1 s through
+  the server, silence gives no words, Hindi model loads and runs, Settings page shows it, voice mock 15/15, 9 new tests.
+* NOT tested: real human voices (accuracy claims are upstream's), real Hindi speech (espeak Hindi is too poor to judge), the Windows DLL
+  build until the workflow runs, speed on real PCs (the 2-core sandbox ran ~4x realtime; upstream claims 48-155x on phones/laptops).
+  Not done: real streaming words while you talk (each sentence is still sent whole; a later step can use its streaming events).
+
 *(Add a new line here every time something changes.)*
 
 ---

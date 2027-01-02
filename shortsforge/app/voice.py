@@ -113,6 +113,7 @@ _wanted = "small"                       # what Settings asks for
 _active = "small"                       # what is really loaded now
 _loaded = {}                            # name -> loaded model
 _custom_words = ""                      # your own words, already cleaned
+_engine = "whisper"                     # v0.41: "whisper" or "fast" (tinyasr, see fastasr.py)
 _fetch = {"state": "ready", "error": "", "name": ""}   # ready | downloading | error (for the Settings line)
 
 
@@ -133,16 +134,19 @@ def hint() -> str:
     return HINT if not _custom_words else HINT.rstrip(".") + ", " + _custom_words + "."
 
 
-def configure(model: str = "small", words: str = "") -> None:
+def configure(model: str = "small", words: str = "", engine: str = "whisper") -> None:
     """Called from the server with the saved Settings. Cheap; safe to call on every request."""
-    global _wanted, _custom_words
+    global _wanted, _custom_words, _engine
+    _engine = engine if engine in ("whisper", "fast") else "whisper"
     _wanted = model if model in MODELS else "small"
     _custom_words = clean_words(words)
 
 
 def status() -> dict:
     """What the Settings page shows: which model you asked for, which one is working, and the download state."""
-    return {"wanted": _wanted, "active": _active, "state": _fetch["state"], "error": _fetch["error"]}
+    from . import fastasr
+    return {"wanted": _wanted, "active": _active, "state": _fetch["state"], "error": _fetch["error"],
+            "engine": _engine, "fast": fastasr.status()}
 
 
 def _make(name: str, local_only: bool):
@@ -202,6 +206,13 @@ def transcribe_audio(data: bytes, language: str = "en", partial: bool = False) -
     lang = clean_language(language)
     if wav_is_silent(data):
         return ""                                      # silence: do not ask Whisper (it would invent words)
+    if _engine == "fast":                              # v0.41: the small fast engine first; any problem -> Whisper below
+        try:
+            from . import fastasr
+            text = fastasr.transcribe_wav(data, language, _custom_words)
+            return "" if is_junk(text) else text
+        except ValueError:
+            pass                                       # not installed / no model for this language / not a WAV: use Whisper
     handle, name = tempfile.mkstemp(suffix=".webm", prefix="sf_voice_")
     try:
         with os.fdopen(handle, "wb") as out:

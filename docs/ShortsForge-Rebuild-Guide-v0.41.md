@@ -1,10 +1,10 @@
-# ShortsForge - Rebuild Guide (v0.40.0)
+# ShortsForge - Rebuild Guide (v0.41.0)
 
 Everything needed to understand, plan, and recreate ShortsForge: what it is, how it looks (screenshots), how it is built, the prompts to give an AI coding assistant phase by phase, the key code of the newest version verbatim, how to test, build and release it.
 
 **Two files make the full recreation set** (keep them side by side with the `images/` folder):
 1. This guide (plan, prompts, design, key code, tests, release).
-2. `ShortsForge-Full-Source-v0.40.md` - the full text of every source file in the repo with a tiny extractor script. Running it re-creates the whole project folder. (Binary files - icons, ffmpeg, speech and AI models - are not text; `packaging/fetch_assets.py` downloads ffmpeg and models during the build.)
+2. `ShortsForge-Full-Source-v0.41.md` - the full text of every source file in the repo with a tiny extractor script. Running it re-creates the whole project folder. (Binary files - icons, ffmpeg, speech and AI models - are not text; `packaging/fetch_assets.py` downloads ffmpeg and models during the build.)
 
 The live repository is https://github.com/DHARMAdr/Shortsforge (branch `main`). A single combined history lives in `PROJECT.md`.
 
@@ -76,7 +76,7 @@ Always start with: *"Comment every code file in simple beginner English: why eac
 ## 5. Plan of the voice component (from the uploaded plan, reduced to what was built)
 Layers: UI button (`index.html` CSS + `voice.js` state) - controller (`voice.js` hands-free loop) - providers (browser SpeechRecognition live, else MediaRecorder + `/api/voice`) - host adapter (`SF.send` -> `/api/chat`). One state at a time; every start has a stop path; old async results are ignored; turning off releases the microphone tracks. The plan's TypeScript package/adapter split was NOT built as a separate package (the app is plain JS); the boundaries are the same.
 
-## 6. Key code of v0.40 (verbatim from the repo)
+## 6. Key code of v0.41 (verbatim from the repo)
 ### 6.1 `shortsforge/app/voice.py` (speech to text with the accuracy fix)
 ```python
 """
@@ -194,6 +194,7 @@ _wanted = "small"                       # what Settings asks for
 _active = "small"                       # what is really loaded now
 _loaded = {}                            # name -> loaded model
 _custom_words = ""                      # your own words, already cleaned
+_engine = "whisper"                     # v0.41: "whisper" or "fast" (tinyasr, see fastasr.py)
 _fetch = {"state": "ready", "error": "", "name": ""}   # ready | downloading | error (for the Settings line)
 
 
@@ -214,16 +215,19 @@ def hint() -> str:
     return HINT if not _custom_words else HINT.rstrip(".") + ", " + _custom_words + "."
 
 
-def configure(model: str = "small", words: str = "") -> None:
+def configure(model: str = "small", words: str = "", engine: str = "whisper") -> None:
     """Called from the server with the saved Settings. Cheap; safe to call on every request."""
-    global _wanted, _custom_words
+    global _wanted, _custom_words, _engine
+    _engine = engine if engine in ("whisper", "fast") else "whisper"
     _wanted = model if model in MODELS else "small"
     _custom_words = clean_words(words)
 
 
 def status() -> dict:
     """What the Settings page shows: which model you asked for, which one is working, and the download state."""
-    return {"wanted": _wanted, "active": _active, "state": _fetch["state"], "error": _fetch["error"]}
+    from . import fastasr
+    return {"wanted": _wanted, "active": _active, "state": _fetch["state"], "error": _fetch["error"],
+            "engine": _engine, "fast": fastasr.status()}
 
 
 def _make(name: str, local_only: bool):
@@ -283,6 +287,13 @@ def transcribe_audio(data: bytes, language: str = "en", partial: bool = False) -
     lang = clean_language(language)
     if wav_is_silent(data):
         return ""                                      # silence: do not ask Whisper (it would invent words)
+    if _engine == "fast":                              # v0.41: the small fast engine first; any problem -> Whisper below
+        try:
+            from . import fastasr
+            text = fastasr.transcribe_wav(data, language, _custom_words)
+            return "" if is_junk(text) else text
+        except ValueError:
+            pass                                       # not installed / no model for this language / not a WAV: use Whisper
     handle, name = tempfile.mkstemp(suffix=".webm", prefix="sf_voice_")
     try:
         with os.fdopen(handle, "wb") as out:
@@ -1012,7 +1023,7 @@ drag(splitV, 'v', dy => { topManual = Math.max(MIN_TOP, topStart + dy); tlManual
 ### 6.9 v0.39 - the reusable voice package (`packages/voice-assistant`)
 ![Editor split](images/editor_split_v039.png)
 ![Voice mock](images/voice_mock_v040.png)
-![Settings voice box](images/settings_v040.png)
+![Settings voice box](images/settings_v041.png)
 ```javascript
 // VoiceStateMachine - the ONE place where the voice state changes.
 // WHY: if the button, the microphone and the speaker each set the state themselves, they fight each other
@@ -1451,6 +1462,257 @@ export function whisperTranscribe({ token, lang = 'en' }) {
 }
 ```
 
+### 6.12 v0.41 - the fast engine
+```python
+"""The FAST speech engine: tinyasr (a small offline speech-to-text library, https://github.com/DHARMAdr/tinyasr).
+
+WHY: Whisper is accurate for English but heavy (hundreds of MB, seconds per sentence) and bad at Hindi and other
+     Indian languages. tinyasr models are ~30 MB, run much faster, and are good at 75 languages. Forge can use it
+     instead of Whisper (Settings > Voice > Speech engine) and falls back to Whisper if anything goes wrong.
+HOW: the library is native code (tinyasr.dll on Windows, built by the GitHub workflow; libtinyasr.so on Linux for tests).
+     We call it with ctypes (Python's built-in way to call a DLL) - no extra Python package. One "session" per sentence:
+     push the audio, push one second of silence, finish, and join the committed words.
+FILES (folder `tinyasr/` next to the app, see packaging/fetch_assets.py): the library, silero_vad.onnx, and model files
+     such as en-es-it-pt.tzf (English, Spanish, Italian, Portuguese) and hi-mr-ur.tzf (Hindi, Marathi, Urdu).
+TO IMPROVE: use its real streaming events (live words while you talk) instead of sending the whole sentence each time;
+     add more language models; choose the language with its language-detector (tinylid).
+"""
+import ctypes
+import json
+import os
+import sys
+import threading
+import wave
+import io
+from pathlib import Path
+
+from ..paths import _roots
+
+# which model file knows which language (first part of the code: "en-IN" -> "en")
+MODEL_FOR = {"en": "en-es-it-pt.tzf", "es": "en-es-it-pt.tzf", "it": "en-es-it-pt.tzf", "pt": "en-es-it-pt.tzf",
+             "hi": "hi-mr-ur.tzf", "mr": "hi-mr-ur.tzf", "ur": "hi-mr-ur.tzf"}
+LIB_NAMES = ("tinyasr.dll", "libtinyasr.so", "libtinyasr.dylib")
+
+_lock = threading.Lock()
+_lib = None                 # the loaded library
+_models = {}                # model file name -> pointer
+_last_error = ""
+
+
+def _folders() -> list:
+    """Places to look: $SHORTSFORGE_TINYASR (tests), then `tinyasr/` in the app folders."""
+    found = []
+    override = os.environ.get("SHORTSFORGE_TINYASR")
+    if override:
+        found.append(Path(override))
+    for root in _roots():
+        found.append(root / "tinyasr")
+        found.append(root / "packaging" / "assets" / "tinyasr")
+    return found
+
+
+def assets_folder():
+    """The first folder that holds the library, or None."""
+    for folder in _folders():
+        if any((folder / name).is_file() for name in LIB_NAMES) and (folder / "silero_vad.onnx").is_file():
+            return folder
+    return None
+
+
+def available() -> bool:
+    return assets_folder() is not None
+
+
+def languages() -> list:
+    """Language codes that can be recognised with the files that are here."""
+    folder = assets_folder()
+    return sorted(code for code, name in MODEL_FOR.items() if folder and (folder / name).is_file())
+
+
+def status() -> dict:
+    return {"available": available(), "languages": languages(), "error": _last_error}
+
+
+def _load_lib(folder: Path):
+    global _lib
+    if _lib is not None:
+        return _lib
+    path = next(folder / n for n in LIB_NAMES if (folder / n).is_file())
+    if os.name == "nt" and hasattr(os, "add_dll_directory"):
+        os.add_dll_directory(str(folder))
+    lib = ctypes.CDLL(str(path))
+    c = ctypes
+    lib.tinyasr_load_file.restype = c.c_void_p
+    lib.tinyasr_load_file.argtypes = [c.c_char_p, c.c_char_p, c.c_char_p, c.c_size_t]
+    lib.tinyasr_set_threads.argtypes = [c.c_void_p, c.c_uint32]
+    lib.tinyasr_session_new.restype = c.c_void_p
+    lib.tinyasr_session_new.argtypes = [c.c_void_p, c.c_char_p, c.c_void_p, c.c_uint32, c.c_int, c.c_char_p, c.c_size_t]
+    lib.tinyasr_session_push.restype = c.c_char_p
+    lib.tinyasr_session_push.argtypes = [c.c_void_p, c.POINTER(c.c_float), c.c_size_t]
+    lib.tinyasr_session_finish.restype = c.c_char_p
+    lib.tinyasr_session_finish.argtypes = [c.c_void_p]
+    lib.tinyasr_session_set_context.argtypes = [c.c_void_p, c.c_char_p, c.c_char_p, c.c_char_p, c.c_float]
+    lib.tinyasr_session_free.argtypes = [c.c_void_p]
+    _lib = lib
+    return lib
+
+
+def _model(folder: Path, file_name: str):
+    """Load a model once (about 0.2 s) and keep it."""
+    if file_name not in _models:
+        err = ctypes.create_string_buffer(400)
+        pointer = _lib.tinyasr_load_file(str(folder / file_name).encode(), str(folder / "silero_vad.onnx").encode(), err, 400)
+        if not pointer:
+            raise ValueError("fast engine could not load " + file_name + ": " + err.value.decode("utf-8", "replace"))
+        _lib.tinyasr_set_threads(pointer, max(1, min(4, (os.cpu_count() or 2) // 2)))
+        _models[file_name] = pointer
+    return _models[file_name]
+
+
+def wav_samples(data: bytes):
+    """A WAV recording (16-bit, mono) -> a float list at 16 kHz. Other formats raise ValueError (Whisper handles those)."""
+    try:
+        with wave.open(io.BytesIO(data)) as w:
+            if w.getsampwidth() != 2 or w.getnchannels() != 1:
+                raise ValueError("fast engine needs a 16-bit mono WAV")
+            rate, raw = w.getframerate(), w.readframes(w.getnframes())
+    except wave.Error as exc:
+        raise ValueError("not a WAV file: " + str(exc))
+    import numpy as np
+    pcm = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+    if rate != 16000:                                     # squeeze/stretch to 16 kHz by straight-line guessing
+        positions = np.arange(int(len(pcm) * 16000 / rate)) * (rate / 16000.0)
+        pcm = np.interp(positions, np.arange(len(pcm)), pcm).astype(np.float32)
+    return pcm
+
+
+def transcribe_wav(data: bytes, language: str = "en", words: str = "") -> str:
+    """Words in a WAV recording, or raises ValueError (the caller then falls back to Whisper)."""
+    global _last_error
+    base = (language or "en").replace("_", "-").split("-")[0].lower()
+    if base in ("", "auto"):
+        base = "en"
+    folder = assets_folder()
+    if folder is None:
+        raise ValueError("the fast engine is not installed")
+    file_name = MODEL_FOR.get(base)
+    if not file_name or not (folder / file_name).is_file():
+        raise ValueError("the fast engine has no model for '" + base + "'")
+    pcm = wav_samples(data)
+    with _lock:                                            # one recording at a time
+        try:
+            lib = _load_lib(folder)
+            model = _model(folder, file_name)
+            err = ctypes.create_string_buffer(400)
+            session = lib.tinyasr_session_new(model, base.encode(), None, 0, 0, err, 400)
+            if not session:
+                raise ValueError("fast engine: " + err.value.decode("utf-8", "replace"))
+            try:
+                if words:                                  # your own words (Settings > My words) help it spell names
+                    lib.tinyasr_session_set_context(session, words.encode(), None, None, 0.0)
+                collected = []
+
+                def take(raw):
+                    nonlocal collected
+                    if not raw:
+                        return
+                    for event in json.loads(raw.decode("utf-8", "replace")):
+                        if event.get("type") == "commit":
+                            collected += [w["text"] for w in event.get("words", [])]
+                        elif event.get("type") == "replace":       # paragraph pass: replaces everything so far
+                            collected = [w["text"] for w in event.get("words", [])]
+
+                silence = (ctypes.c_float * 16000)()              # one second of quiet so the last word is finished
+                chunk = 3200                                        # 0.2 s per push
+                array = (ctypes.c_float * len(pcm))(*pcm.tolist()) if len(pcm) else (ctypes.c_float * 1)()
+                for start in range(0, len(pcm), chunk):
+                    take(lib.tinyasr_session_push(session, ctypes.cast(ctypes.byref(array, start * 4), ctypes.POINTER(ctypes.c_float)), min(chunk, len(pcm) - start)))
+                take(lib.tinyasr_session_push(session, silence, len(silence)))
+                take(lib.tinyasr_session_finish(session))
+                _last_error = ""
+                return " ".join(collected).strip()
+            finally:
+                lib.tinyasr_session_free(session)
+        except ValueError:
+            raise
+        except Exception as exc:                            # noqa: BLE001 (a native problem must never crash the app)
+            _last_error = str(exc)[:200]
+            raise ValueError("fast engine failed: " + str(exc))
+```
+
+```python
+"""Builds the FAST speech engine files for the app into packaging/assets/tinyasr/.
+
+WHY: tinyasr (https://github.com/DHARMAdr/tinyasr) is a small offline speech-to-text engine written in Rust. The app
+     calls it through ctypes (shortsforge/app/fastasr.py), so we need its library (tinyasr.dll on Windows) and model files.
+HOW: python packaging/build_tinyasr.py       (needs git and Rust/cargo; the GitHub Windows runner has both)
+     1) downloads ONLY the needed files of a pinned commit (not the 2.6 GB of all models),
+     2) adds "cdylib" to its Cargo.toml (the upstream only builds a static library), builds it,
+     3) copies the library + unpacked models + the silence detector to packaging/assets/tinyasr/.
+TO IMPROVE: add more language models (models/*.tzf.gz in the upstream repo); check file checksums.
+"""
+import gzip
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = "https://github.com/DHARMAdr/tinyasr"
+COMMIT = "82df8aaa266baacd80f54f80459028dd24e55b31"          # pinned, so a build today is the same as tomorrow
+MODELS = ["en-es-it-pt.tzf", "hi-mr-ur.tzf"]                  # English+Spanish+Italian+Portuguese, Hindi+Marathi+Urdu
+ROOT = Path(__file__).resolve().parent
+OUT = ROOT / "assets" / "tinyasr"
+WORK = ROOT / "assets" / "_tinyasr_src"
+
+
+def run(*cmd, cwd=None):
+    print("+", " ".join(str(c) for c in cmd), flush=True)
+    subprocess.run([str(c) for c in cmd], cwd=cwd, check=True)
+
+
+def main() -> int:
+    lib_name = {"nt": "tinyasr.dll"}.get(os.name, "libtinyasr.dylib" if sys.platform == "darwin" else "libtinyasr.so")
+    if all((OUT / n).is_file() for n in [lib_name, "silero_vad.onnx", *MODELS]):
+        print("fast engine already built, skipping")
+        return 0
+    if WORK.exists():
+        shutil.rmtree(WORK, ignore_errors=True)
+    WORK.mkdir(parents=True)
+    wanted = ["/Cargo.toml", "/LICENSE", "/src/", "/include/", "/models/silero_vad.onnx.gz"] + [f"/models/{m}.gz" for m in MODELS]
+    run("git", "init", "-q", cwd=WORK)
+    run("git", "remote", "add", "origin", REPO, cwd=WORK)
+    run("git", "config", "core.sparseCheckout", "true", cwd=WORK)
+    (WORK / ".git" / "info").mkdir(exist_ok=True)
+    (WORK / ".git" / "info" / "sparse-checkout").write_text("\n".join(wanted) + "\n", encoding="utf-8")
+    env_filter = ["--depth", "1", "--filter=blob:none"]
+    run("git", "fetch", *env_filter, "origin", COMMIT, cwd=WORK)
+    run("git", "checkout", "-q", "FETCH_HEAD", cwd=WORK)
+    cargo = WORK / "Cargo.toml"
+    text = cargo.read_text(encoding="utf-8")
+    cargo.write_text(text.replace('crate-type = ["rlib", "staticlib"]', 'crate-type = ["rlib", "staticlib", "cdylib"]'), encoding="utf-8")
+    if "cdylib" not in cargo.read_text(encoding="utf-8"):
+        raise SystemExit("could not add cdylib to Cargo.toml (upstream changed?)")
+    run("cargo", "build", "--release", "--features", "c-api", cwd=WORK)
+    OUT.mkdir(parents=True, exist_ok=True)
+    built = WORK / "target" / "release" / lib_name
+    if not built.is_file():
+        raise SystemExit(f"the build did not make {lib_name}")
+    shutil.copy2(built, OUT / lib_name)
+    for name in ["silero_vad.onnx", *MODELS]:                 # unpack now, so the app starts fast
+        with gzip.open(WORK / "models" / (name + ".gz")) as src, open(OUT / name, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+    shutil.copy2(WORK / "LICENSE", OUT / "LICENSE-tinyasr.txt")
+    (OUT / "README.txt").write_text(f"tinyasr {COMMIT}\nApache-2.0. Models trained on YODAS v3 (CC BY 3.0). Silero VAD (MIT).\n", encoding="utf-8")
+    shutil.rmtree(WORK, ignore_errors=True)
+    print("fast engine ready:", sorted(p.name for p in OUT.iterdir()))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+```
+
 ### 6.11 v0.40 - wake word ("Hey Forge") and the glue between package and app
 ```javascript
 // Wake word ("Hey Forge") - pure logic, no browser needed, so `node --test` can check it.
@@ -1774,6 +2036,10 @@ jobs:
         run: node --test packages/voice-assistant/tests/*.test.js
       - name: The app copy of the package is up to date
         run: python tools/sync_voice_package.py --check
+      - name: Fast speech engine (tinyasr) builds and understands a spoken sentence
+        run: |
+          python packaging/build_tinyasr.py
+          python -m unittest tests.test_v041 -v
       - name: Microphone test in a real browser (it tries twice, because audio timing on a busy server can flake)
         run: python tools/voice_mock/run_ci.py || python tools/voice_mock/run_ci.py
 
@@ -1802,6 +2068,9 @@ jobs:
       - name: Download ffmpeg, the speech model and the AI engine
         run: python packaging/fetch_assets.py --model small
 
+      - name: Build the fast speech engine (tinyasr; Rust is on the runner; stops the build if it fails)
+        run: python packaging/build_tinyasr.py
+
       - name: Forge must work (STOPS the build if a file does not load or typed commands fail)
         run: |
           # v0.37.1 FIX: the tests need ffmpeg/ffprobe, which fetch_assets.py just downloaded into packaging\assets\bin.
@@ -1825,6 +2094,7 @@ jobs:
           Copy-Item packaging\assets\bin dist\ShortsForge\bin -Recurse
           Copy-Item packaging\assets\llama dist\ShortsForge\llama -Recurse
           if (Test-Path packaging\assets\models) { Copy-Item packaging\assets\models dist\ShortsForge\models -Recurse }
+          Copy-Item packaging\assets\tinyasr dist\ShortsForge\tinyasr -Recurse      # v0.41: the fast speech engine
 
       - name: Self-test the packed app (fails the build if something is missing inside it)
         run: |
@@ -1857,6 +2127,23 @@ jobs:
           $text = Get-Content "$env:USERPROFILE\Documents\ShortsForge\voice.txt" -Raw
           Write-Host "Heard: $text"
           if ($text -notmatch "(?i)short") { throw "Voice test did not hear the sentence" }
+
+      - name: Test the FAST speech engine for real (packed app, Windows voice, no fallback to Whisper)
+        timeout-minutes: 10
+        run: |
+          $wav = "$env:RUNNER_TEMP\voice.wav"
+          $env:SF_FASTTEST = "1"
+          $info = New-Object System.Diagnostics.ProcessStartInfo
+          $info.FileName = (Resolve-Path "dist\ShortsForge\ShortsForge.exe").Path
+          $info.Arguments = "--voicetest `"$wav`""
+          $info.UseShellExecute = $false
+          $p = [System.Diagnostics.Process]::Start($info)
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "Fast engine test did not finish in 5 minutes" }
+          if ($p.ExitCode -ne 0) { Get-Content "$env:USERPROFILE\Documents\ShortsForge\app.log" -Tail 40; throw "Fast engine test failed" }
+          $text = Get-Content "$env:USERPROFILE\Documents\ShortsForge\voice.txt" -Raw
+          Write-Host "Fast engine heard: $text"
+          if ($text -notmatch "(?i)video|five|make") { throw "Fast engine did not hear the sentence" }
+          Remove-Item Env:SF_FASTTEST
 
       - name: Real window check (opens a real Windows window and presses the window buttons; information, does not stop the build)
         continue-on-error: true
@@ -1990,8 +2277,10 @@ jobs:
 
 4b. v0.40: (1) Settings > Voice has a speech model choice (small built in; medium / turbo are downloaded on first use and small is used until then, so offline always works) and "My words" that are added to the Whisper hint. (2) Wake word: with the box ticked nothing runs until you say "Hey Forge"; Forge then stays awake for 12 s. (3) The app's sound code is now the package: `static/va.js` is generated from `packages/voice-assistant/src` by `tools/sync_voice_package.py`. (4) The workflow has a Linux `browser-tests` job (real Chromium + espeak speech + node tests) that the Windows build waits for; actions are on Node 24 majors and the release is made with the `gh` CLI.
 
+4c. v0.41: Settings > Voice > Speech engine lets you pick Fast (tinyasr, a small Rust engine called through ctypes; good for Hindi, English, Spanish, Italian, Portuguese, Marathi, Urdu; falls back to Whisper on any problem). `packaging/build_tinyasr.py` builds its DLL in the workflow.
+
 ## 7. Tests
-Run from the repo root: `python -m pytest tests/test_v040.py tests/test_v039.py tests/test_v038.py tests/test_router.py tests/test_v0371_workflow.py -q`. Heavy render tests (`test_core.py`, `test_app.py`) take minutes; run them one file at a time. `tests/test_v038.py` uses a FAKE Whisper model so it needs no download.
+Run from the repo root: `python -m pytest tests/test_v041.py tests/test_v040.py tests/test_v039.py tests/test_v038.py tests/test_router.py tests/test_v0371_workflow.py -q`. Heavy render tests (`test_core.py`, `test_app.py`) take minutes; run them one file at a time. `tests/test_v038.py` uses a FAKE Whisper model so it needs no download.
 Browser mock (Playwright, fake microphone): launch Chromium with `--use-fake-device-for-media-stream --use-fake-ui-for-media-stream`, intercept `**/api/voice*` to return partial then final text, assert `#mic[data-vstate]` goes off -> listening -> off, the box fills while recording, `lang=en-IN` is sent, only one `<video>` plays at a time, and `#activeAISave` stores the provider.
 
 ## 8. Build and release

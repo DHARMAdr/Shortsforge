@@ -1,10 +1,10 @@
-# ShortsForge - Full Source (v0.40.0)
+# ShortsForge - Full Source (v0.41.0)
 
-Every text file of the repository, one after another. Each file starts with `### FILE: path` followed by a four-backtick code block. To re-create the project: save the script below as `extract.py` and run it. Binary assets (icons, ffmpeg, models) are fetched/built by `packaging/fetch_assets.py` and the workflow. `PROJECT.md` (the long history) is in the repo; see also `ShortsForge-Rebuild-Guide-v0.40.md`.
+Every text file of the repository, one after another. Each file starts with `### FILE: path` followed by a four-backtick code block. To re-create the project: save the script below as `extract.py` and run it. Binary assets (icons, ffmpeg, models) are fetched/built by `packaging/fetch_assets.py` and the workflow. `PROJECT.md` (the long history) is in the repo; see also `ShortsForge-Rebuild-Guide-v0.41.md`.
 
 ## Extractor
 ```python
-# extract.py  -  run:  python extract.py ShortsForge-Full-Source-v0.40.md  out_folder
+# extract.py  -  run:  python extract.py ShortsForge-Full-Source-v0.41.md  out_folder
 import re, sys, pathlib
 text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"); out = pathlib.Path(sys.argv[2])
 for m in re.finditer(r"^### FILE: (.+?)\n`{4}[a-z]*\n(.*?)\n`{4}\n", text, re.S | re.M):
@@ -12,7 +12,7 @@ for m in re.finditer(r"^### FILE: (.+?)\n`{4}[a-z]*\n(.*?)\n`{4}\n", text, re.S 
     target.write_text(m.group(2) + "\n", encoding="utf-8"); print("wrote", target)
 ```
 
-## Files (284)
+## Files (289)
 - .github/workflows/build-macos.yml
 - .github/workflows/build-windows.yml
 - .github/workflows/test-ai-model.yml
@@ -57,6 +57,9 @@ for m in re.finditer(r"^### FILE: (.+?)\n`{4}[a-z]*\n(.*?)\n`{4}\n", text, re.S 
 - packaging/ShortsForge.mac.spec
 - packaging/ShortsForge.spec
 - packaging/Start-ShortsForge.bat
+- packaging/assets/tinyasr/LICENSE-tinyasr.txt
+- packaging/assets/tinyasr/README.txt
+- packaging/build_tinyasr.py
 - packaging/build_windows.bat
 - packaging/fetch_assets.py
 - packaging/icon.svg
@@ -79,6 +82,7 @@ for m in re.finditer(r"^### FILE: (.+?)\n`{4}[a-z]*\n(.*?)\n`{4}\n", text, re.S 
 - shortsforge/app/desktop.py
 - shortsforge/app/editortools.py
 - shortsforge/app/edits.py
+- shortsforge/app/fastasr.py
 - shortsforge/app/findapi.py
 - shortsforge/app/fuzzy.py
 - shortsforge/app/jobs.py
@@ -266,6 +270,7 @@ for m in re.finditer(r"^### FILE: (.+?)\n`{4}[a-z]*\n(.*?)\n`{4}\n", text, re.S 
 - tests/test_v038.py
 - tests/test_v039.py
 - tests/test_v040.py
+- tests/test_v041.py
 - tests/ui/check_interact.py
 - tests/ui/check_layout.py
 - tests/ui/run_ui_checks.py
@@ -433,6 +438,10 @@ jobs:
         run: node --test packages/voice-assistant/tests/*.test.js
       - name: The app copy of the package is up to date
         run: python tools/sync_voice_package.py --check
+      - name: Fast speech engine (tinyasr) builds and understands a spoken sentence
+        run: |
+          python packaging/build_tinyasr.py
+          python -m unittest tests.test_v041 -v
       - name: Microphone test in a real browser (it tries twice, because audio timing on a busy server can flake)
         run: python tools/voice_mock/run_ci.py || python tools/voice_mock/run_ci.py
 
@@ -461,6 +470,9 @@ jobs:
       - name: Download ffmpeg, the speech model and the AI engine
         run: python packaging/fetch_assets.py --model small
 
+      - name: Build the fast speech engine (tinyasr; Rust is on the runner; stops the build if it fails)
+        run: python packaging/build_tinyasr.py
+
       - name: Forge must work (STOPS the build if a file does not load or typed commands fail)
         run: |
           # v0.37.1 FIX: the tests need ffmpeg/ffprobe, which fetch_assets.py just downloaded into packaging\assets\bin.
@@ -484,6 +496,7 @@ jobs:
           Copy-Item packaging\assets\bin dist\ShortsForge\bin -Recurse
           Copy-Item packaging\assets\llama dist\ShortsForge\llama -Recurse
           if (Test-Path packaging\assets\models) { Copy-Item packaging\assets\models dist\ShortsForge\models -Recurse }
+          Copy-Item packaging\assets\tinyasr dist\ShortsForge\tinyasr -Recurse      # v0.41: the fast speech engine
 
       - name: Self-test the packed app (fails the build if something is missing inside it)
         run: |
@@ -516,6 +529,23 @@ jobs:
           $text = Get-Content "$env:USERPROFILE\Documents\ShortsForge\voice.txt" -Raw
           Write-Host "Heard: $text"
           if ($text -notmatch "(?i)short") { throw "Voice test did not hear the sentence" }
+
+      - name: Test the FAST speech engine for real (packed app, Windows voice, no fallback to Whisper)
+        timeout-minutes: 10
+        run: |
+          $wav = "$env:RUNNER_TEMP\voice.wav"
+          $env:SF_FASTTEST = "1"
+          $info = New-Object System.Diagnostics.ProcessStartInfo
+          $info.FileName = (Resolve-Path "dist\ShortsForge\ShortsForge.exe").Path
+          $info.Arguments = "--voicetest `"$wav`""
+          $info.UseShellExecute = $false
+          $p = [System.Diagnostics.Process]::Start($info)
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "Fast engine test did not finish in 5 minutes" }
+          if ($p.ExitCode -ne 0) { Get-Content "$env:USERPROFILE\Documents\ShortsForge\app.log" -Tail 40; throw "Fast engine test failed" }
+          $text = Get-Content "$env:USERPROFILE\Documents\ShortsForge\voice.txt" -Raw
+          Write-Host "Fast engine heard: $text"
+          if ($text -notmatch "(?i)video|five|make") { throw "Fast engine did not hear the sentence" }
+          Remove-Item Env:SF_FASTTEST
 
       - name: Real window check (opens a real Windows window and presses the window buttons; information, does not stop the build)
         continue-on-error: true
@@ -3609,6 +3639,292 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-ChildItem -LiteralPa
 start "" "%~dp0ShortsForge.exe"
 ````
 
+### FILE: packaging/assets/tinyasr/LICENSE-tinyasr.txt
+````
+
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+````
+
+### FILE: packaging/assets/tinyasr/README.txt
+````
+tinyasr 82df8aaa266baacd80f54f80459028dd24e55b31
+Apache-2.0. Models trained on YODAS v3 (CC BY 3.0). Silero VAD (MIT).
+````
+
+### FILE: packaging/build_tinyasr.py
+````
+"""Builds the FAST speech engine files for the app into packaging/assets/tinyasr/.
+
+WHY: tinyasr (https://github.com/DHARMAdr/tinyasr) is a small offline speech-to-text engine written in Rust. The app
+     calls it through ctypes (shortsforge/app/fastasr.py), so we need its library (tinyasr.dll on Windows) and model files.
+HOW: python packaging/build_tinyasr.py       (needs git and Rust/cargo; the GitHub Windows runner has both)
+     1) downloads ONLY the needed files of a pinned commit (not the 2.6 GB of all models),
+     2) adds "cdylib" to its Cargo.toml (the upstream only builds a static library), builds it,
+     3) copies the library + unpacked models + the silence detector to packaging/assets/tinyasr/.
+TO IMPROVE: add more language models (models/*.tzf.gz in the upstream repo); check file checksums.
+"""
+import gzip
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = "https://github.com/DHARMAdr/tinyasr"
+COMMIT = "82df8aaa266baacd80f54f80459028dd24e55b31"          # pinned, so a build today is the same as tomorrow
+MODELS = ["en-es-it-pt.tzf", "hi-mr-ur.tzf"]                  # English+Spanish+Italian+Portuguese, Hindi+Marathi+Urdu
+ROOT = Path(__file__).resolve().parent
+OUT = ROOT / "assets" / "tinyasr"
+WORK = ROOT / "assets" / "_tinyasr_src"
+
+
+def run(*cmd, cwd=None):
+    print("+", " ".join(str(c) for c in cmd), flush=True)
+    subprocess.run([str(c) for c in cmd], cwd=cwd, check=True)
+
+
+def main() -> int:
+    lib_name = {"nt": "tinyasr.dll"}.get(os.name, "libtinyasr.dylib" if sys.platform == "darwin" else "libtinyasr.so")
+    if all((OUT / n).is_file() for n in [lib_name, "silero_vad.onnx", *MODELS]):
+        print("fast engine already built, skipping")
+        return 0
+    if WORK.exists():
+        shutil.rmtree(WORK, ignore_errors=True)
+    WORK.mkdir(parents=True)
+    wanted = ["/Cargo.toml", "/LICENSE", "/src/", "/include/", "/models/silero_vad.onnx.gz"] + [f"/models/{m}.gz" for m in MODELS]
+    run("git", "init", "-q", cwd=WORK)
+    run("git", "remote", "add", "origin", REPO, cwd=WORK)
+    run("git", "config", "core.sparseCheckout", "true", cwd=WORK)
+    (WORK / ".git" / "info").mkdir(exist_ok=True)
+    (WORK / ".git" / "info" / "sparse-checkout").write_text("\n".join(wanted) + "\n", encoding="utf-8")
+    env_filter = ["--depth", "1", "--filter=blob:none"]
+    run("git", "fetch", *env_filter, "origin", COMMIT, cwd=WORK)
+    run("git", "checkout", "-q", "FETCH_HEAD", cwd=WORK)
+    cargo = WORK / "Cargo.toml"
+    text = cargo.read_text(encoding="utf-8")
+    cargo.write_text(text.replace('crate-type = ["rlib", "staticlib"]', 'crate-type = ["rlib", "staticlib", "cdylib"]'), encoding="utf-8")
+    if "cdylib" not in cargo.read_text(encoding="utf-8"):
+        raise SystemExit("could not add cdylib to Cargo.toml (upstream changed?)")
+    run("cargo", "build", "--release", "--features", "c-api", cwd=WORK)
+    OUT.mkdir(parents=True, exist_ok=True)
+    built = WORK / "target" / "release" / lib_name
+    if not built.is_file():
+        raise SystemExit(f"the build did not make {lib_name}")
+    shutil.copy2(built, OUT / lib_name)
+    for name in ["silero_vad.onnx", *MODELS]:                 # unpack now, so the app starts fast
+        with gzip.open(WORK / "models" / (name + ".gz")) as src, open(OUT / name, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+    shutil.copy2(WORK / "LICENSE", OUT / "LICENSE-tinyasr.txt")
+    (OUT / "README.txt").write_text(f"tinyasr {COMMIT}\nApache-2.0. Models trained on YODAS v3 (CC BY 3.0). Silero VAD (MIT).\n", encoding="utf-8")
+    shutil.rmtree(WORK, ignore_errors=True)
+    print("fast engine ready:", sorted(p.name for p in OUT.iterdir()))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+````
+
 ### FILE: packaging/build_windows.bat
 ````
 @echo off
@@ -4625,7 +4941,7 @@ HOW TO IMPROVE:
 """
 
 # A version number so you always know which build you are running.
-__version__ = "0.40.0"
+__version__ = "0.41.0"
 ````
 
 ### FILE: shortsforge/__main__.py
@@ -7037,7 +7353,11 @@ def main(argv=None) -> int:
     if args.voicetest:
         from pathlib import Path
         from .voice import transcribe_audio
-        text = transcribe_audio(Path(args.voicetest).read_bytes())
+        if os.environ.get("SF_FASTTEST"):            # v0.41: the build checks the FAST engine itself (no fallback to Whisper)
+            from . import fastasr
+            text = fastasr.transcribe_wav(Path(args.voicetest).read_bytes(), "en")
+        else:
+            text = transcribe_audio(Path(args.voicetest).read_bytes())
         (state.out_dir / "voice.txt").write_text(text, encoding="utf-8")
         print(text)
         return 0
@@ -7549,6 +7869,184 @@ def restore_clip(project: Path) -> dict:
     (project / "shorts.json").write_text(json.dumps(entries, indent=1), encoding="utf-8")
     (trash / "list.json").write_text(json.dumps(removed), encoding="utf-8")
     return entry
+````
+
+### FILE: shortsforge/app/fastasr.py
+````
+"""The FAST speech engine: tinyasr (a small offline speech-to-text library, https://github.com/DHARMAdr/tinyasr).
+
+WHY: Whisper is accurate for English but heavy (hundreds of MB, seconds per sentence) and bad at Hindi and other
+     Indian languages. tinyasr models are ~30 MB, run much faster, and are good at 75 languages. Forge can use it
+     instead of Whisper (Settings > Voice > Speech engine) and falls back to Whisper if anything goes wrong.
+HOW: the library is native code (tinyasr.dll on Windows, built by the GitHub workflow; libtinyasr.so on Linux for tests).
+     We call it with ctypes (Python's built-in way to call a DLL) - no extra Python package. One "session" per sentence:
+     push the audio, push one second of silence, finish, and join the committed words.
+FILES (folder `tinyasr/` next to the app, see packaging/fetch_assets.py): the library, silero_vad.onnx, and model files
+     such as en-es-it-pt.tzf (English, Spanish, Italian, Portuguese) and hi-mr-ur.tzf (Hindi, Marathi, Urdu).
+TO IMPROVE: use its real streaming events (live words while you talk) instead of sending the whole sentence each time;
+     add more language models; choose the language with its language-detector (tinylid).
+"""
+import ctypes
+import json
+import os
+import sys
+import threading
+import wave
+import io
+from pathlib import Path
+
+from ..paths import _roots
+
+# which model file knows which language (first part of the code: "en-IN" -> "en")
+MODEL_FOR = {"en": "en-es-it-pt.tzf", "es": "en-es-it-pt.tzf", "it": "en-es-it-pt.tzf", "pt": "en-es-it-pt.tzf",
+             "hi": "hi-mr-ur.tzf", "mr": "hi-mr-ur.tzf", "ur": "hi-mr-ur.tzf"}
+LIB_NAMES = ("tinyasr.dll", "libtinyasr.so", "libtinyasr.dylib")
+
+_lock = threading.Lock()
+_lib = None                 # the loaded library
+_models = {}                # model file name -> pointer
+_last_error = ""
+
+
+def _folders() -> list:
+    """Places to look: $SHORTSFORGE_TINYASR (tests), then `tinyasr/` in the app folders."""
+    found = []
+    override = os.environ.get("SHORTSFORGE_TINYASR")
+    if override:
+        found.append(Path(override))
+    for root in _roots():
+        found.append(root / "tinyasr")
+        found.append(root / "packaging" / "assets" / "tinyasr")
+    return found
+
+
+def assets_folder():
+    """The first folder that holds the library, or None."""
+    for folder in _folders():
+        if any((folder / name).is_file() for name in LIB_NAMES) and (folder / "silero_vad.onnx").is_file():
+            return folder
+    return None
+
+
+def available() -> bool:
+    return assets_folder() is not None
+
+
+def languages() -> list:
+    """Language codes that can be recognised with the files that are here."""
+    folder = assets_folder()
+    return sorted(code for code, name in MODEL_FOR.items() if folder and (folder / name).is_file())
+
+
+def status() -> dict:
+    return {"available": available(), "languages": languages(), "error": _last_error}
+
+
+def _load_lib(folder: Path):
+    global _lib
+    if _lib is not None:
+        return _lib
+    path = next(folder / n for n in LIB_NAMES if (folder / n).is_file())
+    if os.name == "nt" and hasattr(os, "add_dll_directory"):
+        os.add_dll_directory(str(folder))
+    lib = ctypes.CDLL(str(path))
+    c = ctypes
+    lib.tinyasr_load_file.restype = c.c_void_p
+    lib.tinyasr_load_file.argtypes = [c.c_char_p, c.c_char_p, c.c_char_p, c.c_size_t]
+    lib.tinyasr_set_threads.argtypes = [c.c_void_p, c.c_uint32]
+    lib.tinyasr_session_new.restype = c.c_void_p
+    lib.tinyasr_session_new.argtypes = [c.c_void_p, c.c_char_p, c.c_void_p, c.c_uint32, c.c_int, c.c_char_p, c.c_size_t]
+    lib.tinyasr_session_push.restype = c.c_char_p
+    lib.tinyasr_session_push.argtypes = [c.c_void_p, c.POINTER(c.c_float), c.c_size_t]
+    lib.tinyasr_session_finish.restype = c.c_char_p
+    lib.tinyasr_session_finish.argtypes = [c.c_void_p]
+    lib.tinyasr_session_set_context.argtypes = [c.c_void_p, c.c_char_p, c.c_char_p, c.c_char_p, c.c_float]
+    lib.tinyasr_session_free.argtypes = [c.c_void_p]
+    _lib = lib
+    return lib
+
+
+def _model(folder: Path, file_name: str):
+    """Load a model once (about 0.2 s) and keep it."""
+    if file_name not in _models:
+        err = ctypes.create_string_buffer(400)
+        pointer = _lib.tinyasr_load_file(str(folder / file_name).encode(), str(folder / "silero_vad.onnx").encode(), err, 400)
+        if not pointer:
+            raise ValueError("fast engine could not load " + file_name + ": " + err.value.decode("utf-8", "replace"))
+        _lib.tinyasr_set_threads(pointer, max(1, min(4, (os.cpu_count() or 2) // 2)))
+        _models[file_name] = pointer
+    return _models[file_name]
+
+
+def wav_samples(data: bytes):
+    """A WAV recording (16-bit, mono) -> a float list at 16 kHz. Other formats raise ValueError (Whisper handles those)."""
+    try:
+        with wave.open(io.BytesIO(data)) as w:
+            if w.getsampwidth() != 2 or w.getnchannels() != 1:
+                raise ValueError("fast engine needs a 16-bit mono WAV")
+            rate, raw = w.getframerate(), w.readframes(w.getnframes())
+    except wave.Error as exc:
+        raise ValueError("not a WAV file: " + str(exc))
+    import numpy as np
+    pcm = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+    if rate != 16000:                                     # squeeze/stretch to 16 kHz by straight-line guessing
+        positions = np.arange(int(len(pcm) * 16000 / rate)) * (rate / 16000.0)
+        pcm = np.interp(positions, np.arange(len(pcm)), pcm).astype(np.float32)
+    return pcm
+
+
+def transcribe_wav(data: bytes, language: str = "en", words: str = "") -> str:
+    """Words in a WAV recording, or raises ValueError (the caller then falls back to Whisper)."""
+    global _last_error
+    base = (language or "en").replace("_", "-").split("-")[0].lower()
+    if base in ("", "auto"):
+        base = "en"
+    folder = assets_folder()
+    if folder is None:
+        raise ValueError("the fast engine is not installed")
+    file_name = MODEL_FOR.get(base)
+    if not file_name or not (folder / file_name).is_file():
+        raise ValueError("the fast engine has no model for '" + base + "'")
+    pcm = wav_samples(data)
+    with _lock:                                            # one recording at a time
+        try:
+            lib = _load_lib(folder)
+            model = _model(folder, file_name)
+            err = ctypes.create_string_buffer(400)
+            session = lib.tinyasr_session_new(model, base.encode(), None, 0, 0, err, 400)
+            if not session:
+                raise ValueError("fast engine: " + err.value.decode("utf-8", "replace"))
+            try:
+                if words:                                  # your own words (Settings > My words) help it spell names
+                    lib.tinyasr_session_set_context(session, words.encode(), None, None, 0.0)
+                collected = []
+
+                def take(raw):
+                    nonlocal collected
+                    if not raw:
+                        return
+                    for event in json.loads(raw.decode("utf-8", "replace")):
+                        if event.get("type") == "commit":
+                            collected += [w["text"] for w in event.get("words", [])]
+                        elif event.get("type") == "replace":       # paragraph pass: replaces everything so far
+                            collected = [w["text"] for w in event.get("words", [])]
+
+                silence = (ctypes.c_float * 16000)()              # one second of quiet so the last word is finished
+                chunk = 3200                                        # 0.2 s per push
+                array = (ctypes.c_float * len(pcm))(*pcm.tolist()) if len(pcm) else (ctypes.c_float * 1)()
+                for start in range(0, len(pcm), chunk):
+                    take(lib.tinyasr_session_push(session, ctypes.cast(ctypes.byref(array, start * 4), ctypes.POINTER(ctypes.c_float)), min(chunk, len(pcm) - start)))
+                take(lib.tinyasr_session_push(session, silence, len(silence)))
+                take(lib.tinyasr_session_finish(session))
+                _last_error = ""
+                return " ".join(collected).strip()
+            finally:
+                lib.tinyasr_session_free(session)
+        except ValueError:
+            raise
+        except Exception as exc:                            # noqa: BLE001 (a native problem must never crash the app)
+            _last_error = str(exc)[:200]
+            raise ValueError("fast engine failed: " + str(exc))
 ````
 
 ### FILE: shortsforge/app/findapi.py
@@ -12027,7 +12525,7 @@ def make_server(state: AppState, port: int = 0, lan: bool = False) -> ThreadingH
                 return self._json(state.settings.public())
             if route == "/api/voice/status":                              # v0.40: Settings shows the speech model state
                 cfg = state.settings.data.get("voice", {})
-                voice.configure(cfg.get("model", "small"), cfg.get("words", ""))
+                voice.configure(cfg.get("model", "small"), cfg.get("words", ""), cfg.get("engine", "whisper"))
                 return self._json(voice.status())
             if route == "/api/memory":
                 return self._json({"notes": state.memory.texts()})
@@ -12618,7 +13116,7 @@ def make_server(state: AppState, port: int = 0, lan: bool = False) -> ThreadingH
             # v0.38: the page says which language you speak (?lang=en-IN) and whether this is the quick live pass (?partial=1)
             query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             cfg = state.settings.data.get("voice", {})                  # v0.40: speech model + my words from Settings
-            voice.configure(cfg.get("model", "small"), cfg.get("words", ""))
+            voice.configure(cfg.get("model", "small"), cfg.get("words", ""), cfg.get("engine", "whisper"))
             return self._json({"text": voice.transcribe_audio(
                 self.rfile.read(length), language=(query.get("lang") or ["en"])[0],
                 partial=(query.get("partial") or ["0"])[0] == "1")})
@@ -12895,7 +13393,7 @@ DEFAULTS = {
     "builtin": {"model": "qwen3.5-9b"},    # which downloaded model to use
     "web": {"enabled": False, "api_key": ""},   # web search is OFF until you switch it on
     "video_folders": [],                   # extra folders where your recordings are
-    "voice": {"model": "small", "words": ""},   # v0.40: speech model (small | medium | turbo) and your own words
+    "voice": {"model": "small", "words": "", "engine": "whisper"},   # v0.40: speech model (small | medium | turbo) and your own words
 }
 MASK = "•"                            # the dot character used to hide keys
 
@@ -12968,6 +13466,8 @@ class Settings:
                 clean["voice"] = {}
                 if "model" in block:
                     clean["voice"]["model"] = block["model"] if block["model"] in ("small", "medium", "turbo") else "small"
+                if "engine" in block:                    # v0.41: whisper (default) or fast (tinyasr)
+                    clean["voice"]["engine"] = "fast" if block["engine"] == "fast" else "whisper"
                 if "words" in block:
                     from . import voice as _voice
                     clean["voice"]["words"] = _voice.clean_words(block["words"])
@@ -18056,7 +18556,12 @@ def disk(out_dir) -> str:
       <!-- v0.40 VOICE: speech model, your own words, wake word. WHY: a bigger model hears more correctly; your own words
            (project names) are written correctly; the wake word makes Forge react only after you say "Hey Forge". -->
       <div class="stack" id="voiceBox">
-        <label class="field"><span>Speech model (how well Forge hears you)</span>
+        <label class="field"><span>Speech engine</span>
+          <select id="voiceEngine" aria-label="Speech engine">
+            <option value="whisper">Whisper - most accurate for English</option>
+            <option value="fast">Fast - quicker and small; good for Hindi (also English, Spanish, Italian, Portuguese, Marathi, Urdu)</option>
+          </select></label>
+        <label class="field"><span>Speech model (how well Forge hears you) - used by Whisper</span>
           <select id="voiceModel" aria-label="Speech model">
             <option value="small">Small - built in, fast, works offline</option>
             <option value="medium">Medium - more accurate, 1.5 GB download once</option>
@@ -19795,24 +20300,25 @@ document.addEventListener('play', e => {
   document.addEventListener('sf:settings-open', e => show(e.detail.provider));
 
   // ---- v0.40 voice settings: speech model + my words (saved on the PC) and the wake word (saved in this window) ----
-  const vModel = $('#voiceModel'), vWords = $('#voiceWords'), vWake = $('#voiceWake'), vNow = $('#voiceNow');
+  const vEngine = $('#voiceEngine'), vModel = $('#voiceModel'), vWords = $('#voiceWords'), vWake = $('#voiceWake'), vNow = $('#voiceNow');
   const modelNames = { small: 'Small', medium: 'Medium', turbo: 'Turbo' };
   try { vWake.checked = localStorage.getItem('sf-wake') === '1'; } catch (e) {}
   async function voiceStatus() {
     try {
       const res = await fetch('/api/voice/status', { headers: { 'X-Token': window.SF.token } }); const st = await res.json();
-      let text = 'Working now: ' + (modelNames[st.active] || st.active) + ' model.';
+      let text = st.engine === 'fast' ? (st.fast && st.fast.available ? 'Working now: Fast engine (' + st.fast.languages.join(', ') + '); other languages use Whisper.' : 'The Fast engine is not included in this copy, so Whisper is used.') : '';
+      if (st.engine !== 'fast') text = 'Working now: ' + (modelNames[st.active] || st.active) + ' model.';
       if (st.state === 'downloading') text += ' Downloading ' + (modelNames[st.wanted] || st.wanted) + ' in the background (needs internet). Small is used until it is ready.';
       else if (st.state === 'error' && st.wanted !== st.active) text += ' Could not download ' + (modelNames[st.wanted] || st.wanted) + ' (' + (st.error || 'offline') + '). Small is used.';
       vNow.textContent = text;
     } catch (e) { vNow.textContent = ''; }
   }
-  document.addEventListener('sf:settings-open', e => { const v = e.detail.voice || {}; vModel.value = v.model || 'small'; vWords.value = v.words || ''; voiceStatus(); });
+  document.addEventListener('sf:settings-open', e => { const v = e.detail.voice || {}; vEngine.value = v.engine || 'whisper'; vModel.value = v.model || 'small'; vWords.value = v.words || ''; voiceStatus(); });
   $('#voiceSave').addEventListener('click', async () => {
     try { localStorage.setItem('sf-wake', vWake.checked ? '1' : '0'); } catch (err) {}
     document.dispatchEvent(new CustomEvent('sf:wake-changed'));
     try {
-      const res = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Token': window.SF.token }, body: JSON.stringify({ voice: { model: vModel.value, words: vWords.value } }) });
+      const res = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Token': window.SF.token }, body: JSON.stringify({ voice: { engine: vEngine.value, model: vModel.value, words: vWords.value } }) });
       const data = await res.json(); if (!res.ok) throw new Error(data.error || res.statusText);
       vWords.value = (data.voice && data.voice.words) || ''; vNow.textContent = 'Saved.'; setTimeout(voiceStatus, 1500);
     } catch (err) { vNow.textContent = 'Could not save: ' + err.message; }
@@ -21614,6 +22120,7 @@ _wanted = "small"                       # what Settings asks for
 _active = "small"                       # what is really loaded now
 _loaded = {}                            # name -> loaded model
 _custom_words = ""                      # your own words, already cleaned
+_engine = "whisper"                     # v0.41: "whisper" or "fast" (tinyasr, see fastasr.py)
 _fetch = {"state": "ready", "error": "", "name": ""}   # ready | downloading | error (for the Settings line)
 
 
@@ -21634,16 +22141,19 @@ def hint() -> str:
     return HINT if not _custom_words else HINT.rstrip(".") + ", " + _custom_words + "."
 
 
-def configure(model: str = "small", words: str = "") -> None:
+def configure(model: str = "small", words: str = "", engine: str = "whisper") -> None:
     """Called from the server with the saved Settings. Cheap; safe to call on every request."""
-    global _wanted, _custom_words
+    global _wanted, _custom_words, _engine
+    _engine = engine if engine in ("whisper", "fast") else "whisper"
     _wanted = model if model in MODELS else "small"
     _custom_words = clean_words(words)
 
 
 def status() -> dict:
     """What the Settings page shows: which model you asked for, which one is working, and the download state."""
-    return {"wanted": _wanted, "active": _active, "state": _fetch["state"], "error": _fetch["error"]}
+    from . import fastasr
+    return {"wanted": _wanted, "active": _active, "state": _fetch["state"], "error": _fetch["error"],
+            "engine": _engine, "fast": fastasr.status()}
 
 
 def _make(name: str, local_only: bool):
@@ -21703,6 +22213,13 @@ def transcribe_audio(data: bytes, language: str = "en", partial: bool = False) -
     lang = clean_language(language)
     if wav_is_silent(data):
         return ""                                      # silence: do not ask Whisper (it would invent words)
+    if _engine == "fast":                              # v0.41: the small fast engine first; any problem -> Whisper below
+        try:
+            from . import fastasr
+            text = fastasr.transcribe_wav(data, language, _custom_words)
+            return "" if is_junk(text) else text
+        except ValueError:
+            pass                                       # not installed / no model for this language / not a WAV: use Whisper
     handle, name = tempfile.mkstemp(suffix=".webm", prefix="sf_voice_")
     try:
         with os.fdopen(handle, "wb") as out:
@@ -42362,6 +42879,124 @@ class WakeWordSettings(unittest.TestCase):
         html = read("shortsforge", "app", "static", "index.html")
         self.assertIn("sf:wake-changed", html)
         self.assertIn("sf-wake", read("shortsforge", "app", "static", "voice.js"))
+
+
+if __name__ == "__main__":
+    unittest.main()
+````
+
+### FILE: tests/test_v041.py
+````
+"""v0.41 tests: the FAST speech engine (tinyasr) - settings, fall-back to Whisper, packaging, and (when the library is
+built, e.g. in the GitHub Linux job or after `python packaging/build_tinyasr.py`) a real spoken sentence."""
+import os
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tools" / "voice_mock"))
+
+from shortsforge.app import fastasr, voice   # noqa: E402
+from shortsforge.app.settings import Settings   # noqa: E402
+
+
+def read(*parts):
+    return (ROOT.joinpath(*parts)).read_text(encoding="utf-8")
+
+
+class Choice(unittest.TestCase):
+    def test_default_engine_is_whisper_and_only_known_values_are_kept(self):
+        import tempfile
+        s = Settings(Path(tempfile.mkdtemp()) / "settings.json")
+        self.assertEqual(s.data["voice"]["engine"], "whisper")
+        s.update({"voice": {"engine": "fast"}})
+        self.assertEqual(s.data["voice"]["engine"], "fast")
+        s.update({"voice": {"engine": "<script>"}})
+        self.assertEqual(s.data["voice"]["engine"], "whisper")
+
+    def test_fast_engine_problem_falls_back_to_whisper(self):
+        # no library here -> ValueError inside fastasr -> voice.transcribe_audio must go on with Whisper (which we fake)
+        old_env = os.environ.pop("SHORTSFORGE_TINYASR", None)
+        calls = []
+        try:
+            voice.configure("small", "", "fast")
+            original_load = voice._load
+            class Fake:
+                def transcribe(self, name, **options):
+                    calls.append("whisper")
+                    class Seg: text = "hello there"; no_speech_prob = 0.0; avg_logprob = -0.1; compression_ratio = 1.0
+                    return [Seg()], None
+            voice._load = lambda: Fake()
+            import io, wave, math, struct
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+                w.writeframes(b"".join(struct.pack("<h", int(9000 * math.sin(i / 7))) for i in range(16000)))
+            real_folder = fastasr.assets_folder
+            fastasr.assets_folder = lambda: None                   # pretend the engine is not installed
+            try:
+                voice.transcribe_audio(buf.getvalue(), "en")
+            finally:
+                fastasr.assets_folder = real_folder
+            self.assertEqual(calls, ["whisper"])
+        finally:
+            voice._load = original_load
+            voice.configure("small", "", "whisper")
+            if old_env:
+                os.environ["SHORTSFORGE_TINYASR"] = old_env
+
+    def test_unknown_language_and_bad_wav_are_reported_not_crashed(self):
+        with self.assertRaises(ValueError):
+            fastasr.transcribe_wav(b"RIFFxxxx", "en")
+        self.assertIn("hi", fastasr.MODEL_FOR)
+        self.assertEqual(fastasr.MODEL_FOR["en"], "en-es-it-pt.tzf")
+
+
+class Wiring(unittest.TestCase):
+    def test_settings_page_has_the_engine_choice(self):
+        html = read("shortsforge", "app", "static", "index.html")
+        self.assertIn('id="voiceEngine"', html)
+        self.assertIn("engine: vEngine.value", html)
+
+    def test_workflow_builds_and_tests_the_engine(self):
+        y = read(".github", "workflows", "build-windows.yml")
+        self.assertIn("packaging/build_tinyasr.py", y)
+        self.assertIn("packaging\\assets\\tinyasr dist\\ShortsForge\\tinyasr", y)
+        self.assertIn("SF_FASTTEST", y)
+        self.assertIn("tests.test_v041", y)
+
+    def test_build_script_pins_a_commit_and_adds_cdylib(self):
+        b = read("packaging", "build_tinyasr.py")
+        self.assertRegex(b, r'COMMIT = "[0-9a-f]{40}"')
+        self.assertIn("cdylib", b)
+
+
+@unittest.skipUnless(fastasr.available(), "fast engine not built here (python packaging/build_tinyasr.py)")
+class RealEngine(unittest.TestCase):
+    def test_it_understands_a_spoken_sentence(self):
+        import tempfile
+        import tts
+        path = os.path.join(tempfile.mkdtemp(), "s.wav")
+        tts.save(path, "Please make five shorts from my last video")
+        text = fastasr.transcribe_wav(open(path, "rb").read(), "en-IN", "Dharma").lower()
+        self.assertTrue("five" in text and "video" in text, text)
+
+    def test_silence_gives_no_words(self):
+        import io, wave
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b"\x00\x00" * 16000)
+        self.assertEqual(fastasr.transcribe_wav(buf.getvalue(), "en"), "")
+
+    def test_hindi_model_loads(self):
+        self.assertIn("hi", fastasr.languages())
+        import io, wave
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b"\x00\x00" * 8000)
+        fastasr.transcribe_wav(buf.getvalue(), "hi-IN")        # must not raise
 
 
 if __name__ == "__main__":

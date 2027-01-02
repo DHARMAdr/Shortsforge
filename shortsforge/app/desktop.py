@@ -213,7 +213,11 @@ def main(argv=None) -> int:
     if args.voicetest:
         from pathlib import Path
         from .voice import transcribe_audio
-        text = transcribe_audio(Path(args.voicetest).read_bytes())
+        if os.environ.get("SF_FASTTEST"):            # v0.41: the build checks the FAST engine itself (no fallback to Whisper)
+            from . import fastasr
+            text = fastasr.transcribe_wav(Path(args.voicetest).read_bytes(), "en")
+        else:
+            text = transcribe_audio(Path(args.voicetest).read_bytes())
         (state.out_dir / "voice.txt").write_text(text, encoding="utf-8")
         print(text)
         return 0

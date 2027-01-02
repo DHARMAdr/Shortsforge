@@ -1972,7 +1972,12 @@
       <!-- v0.40 VOICE: speech model, your own words, wake word. WHY: a bigger model hears more correctly; your own words
            (project names) are written correctly; the wake word makes Forge react only after you say "Hey Forge". -->
       <div class="stack" id="voiceBox">
-        <label class="field"><span>Speech model (how well Forge hears you)</span>
+        <label class="field"><span>Speech engine</span>
+          <select id="voiceEngine" aria-label="Speech engine">
+            <option value="whisper">Whisper - most accurate for English</option>
+            <option value="fast">Fast - quicker and small; good for Hindi (also English, Spanish, Italian, Portuguese, Marathi, Urdu)</option>
+          </select></label>
+        <label class="field"><span>Speech model (how well Forge hears you) - used by Whisper</span>
           <select id="voiceModel" aria-label="Speech model">
             <option value="small">Small - built in, fast, works offline</option>
             <option value="medium">Medium - more accurate, 1.5 GB download once</option>
@@ -3711,24 +3716,25 @@ document.addEventListener('play', e => {
   document.addEventListener('sf:settings-open', e => show(e.detail.provider));
 
   // ---- v0.40 voice settings: speech model + my words (saved on the PC) and the wake word (saved in this window) ----
-  const vModel = $('#voiceModel'), vWords = $('#voiceWords'), vWake = $('#voiceWake'), vNow = $('#voiceNow');
+  const vEngine = $('#voiceEngine'), vModel = $('#voiceModel'), vWords = $('#voiceWords'), vWake = $('#voiceWake'), vNow = $('#voiceNow');
   const modelNames = { small: 'Small', medium: 'Medium', turbo: 'Turbo' };
   try { vWake.checked = localStorage.getItem('sf-wake') === '1'; } catch (e) {}
   async function voiceStatus() {
     try {
       const res = await fetch('/api/voice/status', { headers: { 'X-Token': window.SF.token } }); const st = await res.json();
-      let text = 'Working now: ' + (modelNames[st.active] || st.active) + ' model.';
+      let text = st.engine === 'fast' ? (st.fast && st.fast.available ? 'Working now: Fast engine (' + st.fast.languages.join(', ') + '); other languages use Whisper.' : 'The Fast engine is not included in this copy, so Whisper is used.') : '';
+      if (st.engine !== 'fast') text = 'Working now: ' + (modelNames[st.active] || st.active) + ' model.';
       if (st.state === 'downloading') text += ' Downloading ' + (modelNames[st.wanted] || st.wanted) + ' in the background (needs internet). Small is used until it is ready.';
       else if (st.state === 'error' && st.wanted !== st.active) text += ' Could not download ' + (modelNames[st.wanted] || st.wanted) + ' (' + (st.error || 'offline') + '). Small is used.';
       vNow.textContent = text;
     } catch (e) { vNow.textContent = ''; }
   }
-  document.addEventListener('sf:settings-open', e => { const v = e.detail.voice || {}; vModel.value = v.model || 'small'; vWords.value = v.words || ''; voiceStatus(); });
+  document.addEventListener('sf:settings-open', e => { const v = e.detail.voice || {}; vEngine.value = v.engine || 'whisper'; vModel.value = v.model || 'small'; vWords.value = v.words || ''; voiceStatus(); });
   $('#voiceSave').addEventListener('click', async () => {
     try { localStorage.setItem('sf-wake', vWake.checked ? '1' : '0'); } catch (err) {}
     document.dispatchEvent(new CustomEvent('sf:wake-changed'));
     try {
-      const res = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Token': window.SF.token }, body: JSON.stringify({ voice: { model: vModel.value, words: vWords.value } }) });
+      const res = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Token': window.SF.token }, body: JSON.stringify({ voice: { engine: vEngine.value, model: vModel.value, words: vWords.value } }) });
       const data = await res.json(); if (!res.ok) throw new Error(data.error || res.statusText);
       vWords.value = (data.voice && data.voice.words) || ''; vNow.textContent = 'Saved.'; setTimeout(voiceStatus, 1500);
     } catch (err) { vNow.textContent = 'Could not save: ' + err.message; }
